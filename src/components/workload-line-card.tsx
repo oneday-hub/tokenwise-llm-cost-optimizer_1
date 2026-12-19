@@ -66,9 +66,9 @@ export function WorkloadLineCard({
     setValue(`lines.${index}.inferredFields`, next, { shouldDirty: true });
   };
 
-  const provider = (line?.provider ?? "openai") as ProviderId;
-  const providerModels = getModelsByProvider(provider);
-  const selectedModel = getModelById(line?.modelId ?? "") ?? providerModels[0];
+  const provider = line?.provider as ProviderId | undefined;
+  const providerModels = provider ? getModelsByProvider(provider) : [];
+  const selectedModel = line?.modelId ? getModelById(line.modelId) : undefined;
 
   const liveMonthlyCost = React.useMemo(() => {
     if (!selectedModel) return 0;
@@ -94,6 +94,7 @@ export function WorkloadLineCard({
             render={({ field }) => (
               <Input
                 {...field}
+                value={field.value ?? ""}
                 aria-label={`Workload line ${index + 1} name`}
                 placeholder="e.g. Customer support bot"
                 onChange={(e) => {
@@ -437,7 +438,7 @@ export function WorkloadLineCard({
         </div>
 
         {/* Selected model capability strip */}
-        {selectedModel && (
+        {provider && selectedModel && selectedModel.provider === provider && (
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
             <Info className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
             <span className="font-mono">
