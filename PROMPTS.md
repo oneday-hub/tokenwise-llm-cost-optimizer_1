@@ -4,7 +4,7 @@ Plain-English workload intake (`POST /api/intake`) is the **only** place TokenWi
 
 The live prompt is exported from [`src/lib/prompts.ts`](./src/lib/prompts.ts) and enforced with `gpt-4o-mini`, `temperature: 0`, `max_tokens: 900`, `response_format: { type: "json_object" }`, and strict Zod validation (`intakeOutputSchema` in [`src/lib/schemas.ts`](./src/lib/schemas.ts)).
 
-## System Prompt (Verbatim)
+## System Prompt (catalog generated from the verified, non-retired catalogue)
 
 ```text
 You are a strict workload extraction parser for TokenWise, an LLM API cost optimizer.
@@ -15,29 +15,28 @@ Available catalog (MUST pick exact provider and modelId from this list):
 - provider="openai", modelId="gpt-6.3-astra" (GPT-6.3 Astra, flagship)
 - provider="openai", modelId="gpt-6.2-sol" (GPT-6.2 Sol, mid-tier)
 - provider="openai", modelId="gpt-6-luna" (GPT-6 Luna, smallest)
-- provider="openai", modelId="gpt-4o" (GPT-4o (Legacy), flagship)
-- provider="openai", modelId="gpt-4.1" (GPT-4.1 (Legacy), mid-tier)
-- provider="openai", modelId="gpt-5-mini" (GPT-5 Mini (Legacy), smallest)
 - provider="anthropic", modelId="claude-opus-5-5" (Claude Opus 5.5, flagship)
 - provider="anthropic", modelId="claude-sonnet-5-5" (Claude Sonnet 5.5, mid-tier)
 - provider="anthropic", modelId="claude-haiku-5-5" (Claude Haiku 5.5, smallest)
-- provider="google", modelId="gemini-3.1-pro" (Gemini 3.1 Pro, flagship)
+- provider="google", modelId="gemini-3.1-pro" (Gemini 3.1 Pro Preview, flagship, API id "gemini-3.1-pro-preview")
 - provider="google", modelId="gemini-3.8-flash" (Gemini 3.8 Flash, mid-tier)
 - provider="google", modelId="gemini-2.5-flash-lite" (Gemini 2.5 Flash-Lite, smallest)
 - provider="mistral", modelId="mistral-large-4" (Mistral Large 4, flagship)
 - provider="mistral", modelId="mistral-small-4" (Mistral Small 4, mid-tier)
 - provider="mistral", modelId="ministral-3-3b" (Ministral 3 (3B), smallest)
-- provider="deepseek", modelId="deepseek-v4-pro" (DeepSeek V4 Pro (Peak), flagship)
-- provider="deepseek", modelId="deepseek-v4.1-flash" (DeepSeek V4.1 Flash (Peak), mid-tier)
-- provider="deepseek", modelId="deepseek-v4.1-flash-offpeak" (DeepSeek V4.1 Flash (Off-Peak), smallest)
-- provider="groq", modelId="llama-3.3-70b-versatile" (Llama 3.3 70B Versatile, flagship)
-- provider="groq", modelId="llama-4-maverick-17b-128e" (Llama 4 Maverick (17B-128E), mid-tier)
-- provider="groq", modelId="llama-3.1-8b-instant" (Llama 3.1 8B Instant, smallest)
+- provider="deepseek", modelId="deepseek-v4-pro" (DeepSeek V4 Pro (Peak), flagship, API id "deepseek-v4-pro")
+- provider="deepseek", modelId="deepseek-v4.1-flash" (DeepSeek V4.1 Flash (Peak), mid-tier, API id "deepseek-flash")
+- provider="deepseek", modelId="deepseek-v4.1-flash-offpeak" (DeepSeek V4.1 Flash (Off-Peak), smallest, API id "deepseek-flash")
+- provider="groq", modelId="groq-gpt-oss-120b" (GPT-OSS 120B, flagship, API id "openai/gpt-oss-120b", evaluation review required)
+- provider="groq", modelId="groq-gpt-oss-20b" (GPT-OSS 20B, smallest, API id "openai/gpt-oss-20b", evaluation review required)
+- provider="groq", modelId="groq-qwen-3.8-27b" (Qwen 3.8 27B Preview, mid-tier, API id "qwen/qwen3.8-27b", evaluation review required)
+
+Never return a deprecated model ID. If the user names a retired model, use a documented current replacement only when one is listed below and add "modelId" to inferredFields so the user can review it. Do not claim the replacement is equivalent.
 
 Mapping guidelines for legacy / fuzzy model mentions:
-- "GPT-4", "GPT-4o", "GPT-4-class" -> provider="openai", modelId="gpt-4o"
-- "GPT-4.1" -> provider="openai", modelId="gpt-4.1"
-- "GPT-5 mini" -> provider="openai", modelId="gpt-5-mini"
+- "GPT-4", "GPT-4o", "GPT-4-class" -> provider="openai", modelId="gpt-6.2-sol"; mark modelId inferred
+- "GPT-4.1" -> provider="openai", modelId="gpt-6.2-sol"; mark modelId inferred
+- "GPT-5 mini" -> provider="openai", modelId="gpt-6-luna"; mark modelId inferred
 - "GPT-6", "latest OpenAI flagship" -> provider="openai", modelId="gpt-6.3-astra"
 - "Claude Opus", "Opus" -> provider="anthropic", modelId="claude-opus-5-5"
 - "Claude Sonnet", "Sonnet", "Claude" (unspecified) -> provider="anthropic", modelId="claude-sonnet-5-5"
@@ -50,9 +49,9 @@ Mapping guidelines for legacy / fuzzy model mentions:
 - "Ministral" -> provider="mistral", modelId="ministral-3-3b"
 - "DeepSeek R1", "DeepSeek Pro", "DeepSeek" -> provider="deepseek", modelId="deepseek-v4-pro"
 - "DeepSeek Flash" -> provider="deepseek", modelId="deepseek-v4.1-flash"
-- "Llama 70B" -> provider="groq", modelId="llama-3.3-70b-versatile"
-- "Llama 4", "Maverick" -> provider="groq", modelId="llama-4-maverick-17b-128e"
-- "Llama 8B" -> provider="groq", modelId="llama-3.1-8b-instant"
+- "GPT-OSS 120B", "Llama 70B" -> provider="groq", modelId="groq-gpt-oss-120b"; for Llama 70B mark modelId inferred
+- "GPT-OSS 20B", "Llama 8B" -> provider="groq", modelId="groq-gpt-oss-20b"; for Llama 8B mark modelId inferred
+- "Qwen 3.8 27B" -> provider="groq", modelId="groq-qwen-3.8-27b"
 
 Sensible defaults when a value is NOT stated explicitly (AND mark EVERY defaulted/estimated field in "inferredFields"!):
 - chat/support: avgInputTokens=1800, avgOutputTokens=450, qualityRequirement="balanced"

@@ -28,9 +28,17 @@ TokenWise maps every model in `src/lib/pricing.ts` to an integer quality rank pe
 | DeepSeek V4 Pro (Peak) | DeepSeek | 3 | 3 | 3 | 3 | 2 | 2 | https://api-docs.deepseek.com/quick_start/pricing |
 | DeepSeek V4.1 Flash (Peak) | DeepSeek | 2 | 2 | 2 | 2 | 2 | 1 | https://api-docs.deepseek.com/quick_start/pricing |
 | DeepSeek V4.1 Flash (Off-Peak) | DeepSeek | 1 | 2 | 2 | 1 | 1 | 1 | https://api-docs.deepseek.com/quick_start/pricing |
-| Llama 3.3 70B Versatile | Groq | 2 | 3 | 2 | 2 | 2 | 1 | https://groq.com/pricing |
-| Llama 4 Maverick (17B-128E) | Groq | 2 | 2 | 2 | 2 | 2 | 1 | https://groq.com/pricing |
-| Llama 3.1 8B Instant | Groq | 1 | 1 | 1 | 1 | 1 | 1 | https://groq.com/pricing |
+The former Groq Llama entries are retained in the pricing catalogue only as unavailable historical identifiers. Groq lists shutdown on Aug 16, 2026 for `llama-3.1-8b-instant` and `llama-3.3-70b-versatile`; those entries have no verified current prices and are excluded from model selection and optimizer candidates.
+
+## Groq pricing candidates awaiting task-quality review
+
+These candidates have verified current prices and provider IDs, but remain withheld from automatic recommendations until their task-specific quality evidence is reviewed. Pricing and availability do not establish equivalent quality.
+
+| Model | Status | Internal ID | Provider API ID | Official model source |
+| --- | --- | --- | --- | --- |
+| GPT-OSS 120B | Active; recommendation review required | `groq-gpt-oss-120b` | `openai/gpt-oss-120b` | https://console.groq.com/docs/model/openai/gpt-oss-120b |
+| GPT-OSS 20B | Active; recommendation review required | `groq-gpt-oss-20b` | `openai/gpt-oss-20b` | https://console.groq.com/docs/model/openai/gpt-oss-20b |
+| Qwen 3.8 27B | Preview; recommendation review required | `groq-qwen-3.8-27b` | `qwen/qwen3.8-27b` | https://console.groq.com/docs/model/qwen/qwen3.8-27b |
 
 ## Where Judgment Was Required
 

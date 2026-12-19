@@ -1,7 +1,9 @@
 import { MODEL_CATALOG } from "@/lib/pricing";
 
-const CATALOG_SUMMARY = MODEL_CATALOG.map(
-  (m) => `- provider="${m.provider}", modelId="${m.id}" (${m.name}, ${m.sizeTier})`
+const CATALOG_SUMMARY = MODEL_CATALOG.filter(
+  (m) => m.availability !== "deprecated" && m.pricingVerification === "verified"
+).map(
+  (m) => `- provider="${m.provider}", modelId="${m.id}" (${m.name}, ${m.sizeTier}, API id "${m.providerModelId}"${m.availability === "preview" ? ", preview" : ""}${m.recommendationStatus === "review-required" ? ", evaluation review required" : ""})`
 ).join("\n");
 
 export const INTAKE_SYSTEM_PROMPT = `You are a strict workload extraction parser for TokenWise, an LLM API cost optimizer.
@@ -11,10 +13,12 @@ Do NOT calculate prices, costs, or savings. Do NOT invent extra workloads that t
 Available catalog (MUST pick exact provider and modelId from this list):
 ${CATALOG_SUMMARY}
 
+Never return a deprecated model ID. If the user names a retired model, use a documented current replacement only when one is listed below and add "modelId" to inferredFields so the user can review it. Do not claim the replacement is equivalent.
+
 Mapping guidelines for legacy / fuzzy model mentions:
-- "GPT-4", "GPT-4o", "GPT-4-class" -> provider="openai", modelId="gpt-4o"
-- "GPT-4.1" -> provider="openai", modelId="gpt-4.1"
-- "GPT-5 mini" -> provider="openai", modelId="gpt-5-mini"
+- "GPT-4", "GPT-4o", "GPT-4-class" -> provider="openai", modelId="gpt-6.2-sol"; mark modelId inferred
+- "GPT-4.1" -> provider="openai", modelId="gpt-6.2-sol"; mark modelId inferred
+- "GPT-5 mini" -> provider="openai", modelId="gpt-6-luna"; mark modelId inferred
 - "GPT-6", "latest OpenAI flagship" -> provider="openai", modelId="gpt-6.3-astra"
 - "Claude Opus", "Opus" -> provider="anthropic", modelId="claude-opus-5-5"
 - "Claude Sonnet", "Sonnet", "Claude" (unspecified) -> provider="anthropic", modelId="claude-sonnet-5-5"
@@ -27,9 +31,9 @@ Mapping guidelines for legacy / fuzzy model mentions:
 - "Ministral" -> provider="mistral", modelId="ministral-3-3b"
 - "DeepSeek R1", "DeepSeek Pro", "DeepSeek" -> provider="deepseek", modelId="deepseek-v4-pro"
 - "DeepSeek Flash" -> provider="deepseek", modelId="deepseek-v4.1-flash"
-- "Llama 70B" -> provider="groq", modelId="llama-3.3-70b-versatile"
-- "Llama 4", "Maverick" -> provider="groq", modelId="llama-4-maverick-17b-128e"
-- "Llama 8B" -> provider="groq", modelId="llama-3.1-8b-instant"
+- "GPT-OSS 120B", "Llama 70B" -> provider="groq", modelId="groq-gpt-oss-120b"; for Llama 70B mark modelId inferred
+- "GPT-OSS 20B", "Llama 8B" -> provider="groq", modelId="groq-gpt-oss-20b"; for Llama 8B mark modelId inferred
+- "Qwen 3.8 27B" -> provider="groq", modelId="groq-qwen-3.8-27b"
 
 Sensible defaults when a value is NOT stated explicitly (AND mark EVERY defaulted/estimated field in "inferredFields"!):
 - chat/support: avgInputTokens=1800, avgOutputTokens=450, qualityRequirement="balanced"

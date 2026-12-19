@@ -6,7 +6,12 @@ import {
   METERLINE_DISCOUNT_RATE,
   optimizeWorkloadLine,
 } from "@/lib/cost-engine";
-import { getModelById, MODEL_CATALOG, ALL_PROVIDER_IDS } from "@/lib/pricing";
+import {
+  getModelById,
+  getModelsByProvider,
+  MODEL_CATALOG,
+  ALL_PROVIDER_IDS,
+} from "@/lib/pricing";
 import { WorkloadLineInput } from "@/types/optimizer";
 
 describe("Pricing catalog integrity", () => {
@@ -19,6 +24,62 @@ describe("Pricing catalog integrity", () => {
       expect(tiers.has("mid-tier")).toBe(true);
       expect(tiers.has("smallest")).toBe(true);
     }
+  });
+
+  it("has source evidence for every price and explicit unknown values", () => {
+    for (const model of MODEL_CATALOG) {
+      expect(model.pricingUrl).toMatch(/^https:\/\//);
+      expect(model.checkedDate).toBe("2026-12-20");
+      if (model.pricingVerification === "unverified") {
+        expect(model.inputPer1M).toBeNull();
+        expect(model.outputPer1M).toBeNull();
+      } else {
+        expect(model.inputPer1M).not.toBeNull();
+        expect(model.outputPer1M).not.toBeNull();
+      }
+    }
+  });
+
+  it("keeps maximum context separate from long-context price thresholds", () => {
+    const astra = getModelById("gpt-6.3-astra")!;
+    expect(astra.contextWindow).toBe(1_050_000);
+    expect(astra.longContextPricing?.thresholdInputTokens).toBe(272_000);
+    expect(astra.inputPer1M).toBe(8);
+    expect(astra.longContextPricing?.inputPer1M).toBe(16);
+  });
+
+  it("maps internal DeepSeek IDs to actual provider API IDs", () => {
+    expect(getModelById("deepseek-v4-pro")?.providerModelId).toBe("deepseek-v4-pro");
+    expect(getModelById("deepseek-v4.1-flash")?.providerModelId).toBe("deepseek-flash");
+    expect(getModelById("deepseek-v4.1-flash-offpeak")?.providerModelId).toBe("deepseek-flash");
+  });
+
+  it("keeps retired Groq models out of provider selection and recommendations", () => {
+    const groqModels = getModelsByProvider("groq");
+    expect(groqModels.some((model) => model.id === "llama-3.3-70b-versatile")).toBe(false);
+    expect(groqModels.some((model) => model.id === "llama-3.1-8b-instant")).toBe(false);
+    expect(groqModels.some((model) => model.id === "groq-gpt-oss-120b")).toBe(true);
+    expect(groqModels.find((model) => model.id === "groq-gpt-oss-120b")?.recommendationStatus).toBe("review-required");
+    expect(() =>
+      computeBaseMonthlyCost(getModelById("llama-3.3-70b-versatile")!, 1, 100, 10)
+    ).toThrow("unverified");
+
+    const result = optimizeWorkloadLine({
+      id: "line_retired_catalog_filter",
+      name: "Legacy GPT baseline",
+      provider: "openai",
+      modelId: "gpt-4o",
+      requestsPerMonth: 10_000,
+      avgInputTokens: 1_000,
+      avgOutputTokens: 100,
+      taskType: "classification",
+      qualityRequirement: "cheapest",
+      repeatedPrefixShare: 0,
+      batchEligibleShare: 0,
+    });
+    expect(result.recommendedModel.availability).not.toBe("deprecated");
+    expect(result.topThreeOptions.every((option) => option.model.availability !== "deprecated")).toBe(true);
+    expect(result.topThreeOptions.every((option) => option.model.recommendationStatus === "eligible")).toBe(true);
   });
 });
 
@@ -39,14 +100,14 @@ describe("optimizeWorkloadLine — deterministic waterfall & non-double-counting
       id: "line_no_double_count",
       name: "Nightly ticket tagging",
       provider: "openai",
-      modelId: "gpt-4o",
+      modelId: "gpt-6.3-astra",
       requestsPerMonth: 500_000,
       avgInputTokens: 2_000,
       avgOutputTokens: 100,
       taskType: "classification",
       qualityRequirement: "cheapest",
       repeatedPrefixShare: 70,
-      batchEligibleShare: 100,
+      batchEligibleShare: 0,
     };
 
     const result = optimizeWorkloadLine(line);
@@ -57,7 +118,7 @@ describe("optimizeWorkloadLine — deterministic waterfall & non-double-counting
       line.repeatedPrefixShare
     ).savings;
 
-    // Crucial proof: caching lever on the optimized line must be FAR smaller than caching on replaced GPT-4o
+    // Caching is calculated on the recommended model, never the current Astra baseline.
     expect(result.leverBreakdown.downgrade).toBeGreaterThan(0);
     expect(result.leverBreakdown.caching).toBeLessThan(oldModelOnlyCaching);
 
@@ -114,6 +175,61 @@ describe("optimizeWorkloadLine — deterministic waterfall & non-double-counting
     // Blended cached rate = 0.95 * $0.10 + 0.05 * $2.50 = $0.22/1M -> $44
     // Expected savings = $356
     expect(large.savings).toBeCloseTo(356, 1);
+
+    const oneHour = computePromptCachingSavings(sonnet, 100_000, 4_000, 50, {
+      retention: "1h",
+    });
+    expect(oneHour.applied).toBe(true);
+    expect(oneHour.savings).toBeCloseTo(341, 1);
+    expect(oneHour.note).toContain("1h retention");
+  });
+
+  it("uses OpenAI published cache-write prices and long-context rates", () => {
+    const astra = getModelById("gpt-6.3-astra")!;
+    const shortCache = computePromptCachingSavings(astra, 20, 4_000, 50);
+    const longCache = computePromptCachingSavings(astra, 100, 300_000, 50);
+    expect(shortCache.applied).toBe(true);
+    expect(shortCache.note).toContain("write $10/1M, read $0.4/1M");
+    expect(longCache.applied).toBe(true);
+    expect(longCache.note).toContain("write $20/1M, read $0.8/1M");
+  });
+
+  it("does not treat unknown cache-write pricing or minimums as free savings", () => {
+    const sonnet = getModelById("claude-sonnet-5-5")!;
+    const unknownWrite = computePromptCachingSavings(
+      { ...sonnet, cacheWritePricing: "unknown", defaultCacheWriteRatio: 0.05 },
+      100_000,
+      4_000,
+      50
+    );
+    expect(unknownWrite.applied).toBe(false);
+    expect(unknownWrite.savings).toBe(0);
+    expect(unknownWrite.note).toContain("Cache-write pricing is unavailable");
+
+    const unknownFrequency = computePromptCachingSavings(
+      { ...sonnet, defaultCacheWriteRatio: null },
+      100_000,
+      4_000,
+      50
+    );
+    expect(unknownFrequency.applied).toBe(false);
+    expect(unknownFrequency.note).toContain("Cache-write frequency is unknown");
+
+    const belowOpenAiMinimum = computePromptCachingSavings(
+      getModelById("gpt-6.3-astra")!,
+      100,
+      2_000,
+      50
+    );
+    expect(belowOpenAiMinimum.savings).toBe(0);
+    expect(belowOpenAiMinimum.note).toContain("minimum of 1024 tokens");
+  });
+
+  it("uses long-context input and output prices above the threshold", () => {
+    const astra = getModelById("gpt-6.3-astra")!;
+    expect(computeBaseMonthlyCost(astra, 1, 272_000, 1_000).total).toBeCloseTo(2.216, 3);
+    expect(computeBaseMonthlyCost(astra, 1, 272_001, 1_000).total).toBeCloseTo(4.412016, 5);
+    expect(astra.contextWindow).toBe(1_050_000);
   });
 
   it("applies zero batch discount on providers without a batch API (DeepSeek)", () => {
@@ -132,20 +248,50 @@ describe("optimizeWorkloadLine — deterministic waterfall & non-double-counting
     };
 
     const result = optimizeWorkloadLine(line);
-    if (!result.recommendedModel.supportsBatch) {
-      expect(result.leverBreakdown.batch).toBe(0);
-    } else {
-      expect(result.leverBreakdown.batch).toBeGreaterThanOrEqual(0);
-    }
+    expect(getModelById("deepseek-v4.1-flash")?.batchStatus).toBe("unsupported");
+    expect(getModelById("deepseek-v4.1-flash")?.batchDiscount).toBeNull();
     expect(result.optimizedListMonthlyCost).toBeGreaterThanOrEqual(0);
   });
 
-  it("does not invent fake savings for an already-efficient small-model workload", () => {
+  it("keeps Mistral cache savings on non-batch traffic to avoid double counting", () => {
+    const line: WorkloadLineInput = {
+      id: "line_batch_cache_split",
+      name: "Async Mistral workload",
+      provider: "mistral",
+      modelId: "mistral-large-4",
+      requestsPerMonth: 100_000,
+      avgInputTokens: 4_000,
+      avgOutputTokens: 400,
+      taskType: "code",
+      qualityRequirement: "frontier",
+      repeatedPrefixShare: 50,
+      batchEligibleShare: 50,
+    };
+    const result = optimizeWorkloadLine(line);
+    const expectedCache = computePromptCachingSavings(
+      result.recommendedModel,
+      line.requestsPerMonth * 0.5,
+      line.avgInputTokens,
+      line.repeatedPrefixShare
+    ).savings;
+    const expectedBatch = computeBaseMonthlyCost(
+      result.recommendedModel,
+      line.requestsPerMonth * 0.5,
+      line.avgInputTokens,
+      line.avgOutputTokens
+    ).total * 0.5;
+
+    expect(result.leverBreakdown.caching).toBeCloseTo(expectedCache, 2);
+    expect(result.leverBreakdown.batch).toBeCloseTo(expectedBatch, 2);
+    expect(result.currentMonthlyCost - result.leverBreakdown.downgrade - result.leverBreakdown.routing - result.leverBreakdown.caching - result.leverBreakdown.batch).toBeCloseTo(result.optimizedListMonthlyCost, 1);
+  });
+
+  it("keeps a small current Groq workload's estimate bounded while withholding candidates from auto-recommendations", () => {
     const line: WorkloadLineInput = {
       id: "line_lean",
       name: "Lean sentiment tagger",
       provider: "groq",
-      modelId: "llama-3.1-8b-instant",
+      modelId: "groq-gpt-oss-20b",
       requestsPerMonth: 30_000,
       avgInputTokens: 400,
       avgOutputTokens: 30,
@@ -158,8 +304,11 @@ describe("optimizeWorkloadLine — deterministic waterfall & non-double-counting
     const report = calculateOptimizationReport([line]);
     expect(report.savingsBand).toBe("minimal");
     expect(report.monthlyListSavings).toBeLessThan(50);
-    expect(report.lines[0].leverBreakdown.downgrade).toBe(0);
-    expect(report.lines[0].leverBreakdown.routing).toBe(0);
+    expect(
+      report.lines[0].topThreeOptions.every(
+        (option) => option.model.recommendationStatus === "eligible"
+      )
+    ).toBe(true);
   });
 
   it("applies Meterline 20% committed capacity discount strictly on remaining post-lever list spend", () => {

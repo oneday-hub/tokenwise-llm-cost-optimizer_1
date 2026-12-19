@@ -5,6 +5,7 @@ import {
   ModelSpec,
   OptimizationReport,
   QualityTierRank,
+  CacheRetention,
   TaskType,
   WorkloadLineInput,
 } from "@/types/optimizer";
@@ -24,6 +25,30 @@ export interface TokenCostBreakdown {
   total: number;
 }
 
+export interface PromptCachingOptions {
+  retention?: CacheRetention | null;
+  cacheWriteRatio?: number | null;
+  cacheStorageHoursPerWrite?: number | null;
+}
+
+function getEffectiveTokenPrices(model: ModelSpec, inputTokensPerRequest: number) {
+  const longRates =
+    model.longContextPricing &&
+    inputTokensPerRequest > model.longContextPricing.thresholdInputTokens
+      ? model.longContextPricing
+      : undefined;
+  return {
+    inputPer1M: longRates ? longRates.inputPer1M : model.inputPer1M,
+    outputPer1M: longRates ? longRates.outputPer1M : model.outputPer1M,
+    cacheReadPer1M: longRates && longRates.cacheReadPer1M !== undefined
+      ? longRates.cacheReadPer1M
+      : model.cacheReadPer1M,
+    cacheWriteRates: longRates?.cacheWriteRates
+      ? longRates.cacheWriteRates
+      : model.cacheWriteRates,
+  };
+}
+
 /**
  * Pure deterministic monthly list-price cost for a workload on a given model,
  * before any routing, caching, batch, or committed-capacity discounts.
@@ -36,8 +61,16 @@ export function computeBaseMonthlyCost(
 ): TokenCostBreakdown {
   const inputTokensM = (requestsPerMonth * avgInputTokens) / 1_000_000;
   const outputTokensM = (requestsPerMonth * avgOutputTokens) / 1_000_000;
-  const inputCost = inputTokensM * model.inputPer1M;
-  const outputCost = outputTokensM * model.outputPer1M;
+  const prices = getEffectiveTokenPrices(model, avgInputTokens);
+  if (
+    model.pricingVerification !== "verified" ||
+    prices.inputPer1M === null ||
+    prices.outputPer1M === null
+  ) {
+    throw new Error(`Pricing for ${model.name} is unverified; a cost estimate cannot be calculated.`);
+  }
+  const inputCost = inputTokensM * prices.inputPer1M;
+  const outputCost = outputTokensM * prices.outputPer1M;
   return {
     inputCost,
     outputCost,
@@ -54,72 +87,134 @@ export function computePromptCachingSavings(
   model: ModelSpec,
   requestsPerMonth: number,
   avgInputTokens: number,
-  repeatedPrefixPct: number
+  repeatedPrefixPct: number,
+  options: PromptCachingOptions = {}
 ): { savings: number; effectiveInputCostAfterCache: number; applied: boolean; note: string } {
   const prefixRatio = clamp(repeatedPrefixPct / 100, 0, 0.95);
+  const rates = getEffectiveTokenPrices(model, avgInputTokens);
+  const inputPrice = rates.inputPer1M;
+  const standardInputCost =
+    inputPrice === null ? 0 : (requestsPerMonth * avgInputTokens * inputPrice) / 1_000_000;
+  const unchanged = (note: string) => ({
+    savings: 0,
+    effectiveInputCostAfterCache: standardInputCost,
+    applied: false,
+    note,
+  });
+
+  if (inputPrice === null || model.pricingVerification !== "verified") {
+    return unchanged("Input pricing is unverified; caching savings were not estimated.");
+  }
+  if (model.cacheStatus !== "supported") {
+    return unchanged(
+      model.cacheStatus === "unsupported"
+        ? `${model.name} does not support prompt caching.`
+        : `Prompt caching support for ${model.name} is unverified.`
+    );
+  }
+  if (prefixRatio <= 0) return unchanged("No repeated prefix was entered.");
+  if (model.cacheMinPrefixTokens === null) {
+    return unchanged(
+      "The provider's minimum cacheable prefix length is unknown, so no cache savings were estimated."
+    );
+  }
+
+  const prefixTokensPerRequest = avgInputTokens * prefixRatio;
+  if (prefixTokensPerRequest < model.cacheMinPrefixTokens) {
+    return unchanged(
+      `Repeated prefix (~${Math.round(prefixTokensPerRequest)} tokens) is below the provider minimum of ${model.cacheMinPrefixTokens} tokens.`
+    );
+  }
+  if (rates.cacheReadPer1M === null) {
+    return unchanged("Cache-read pricing is unavailable; no cache savings were estimated.");
+  }
+  if (
+    model.cacheWritePricing === "unsupported" ||
+    model.cacheWritePricing === "unknown"
+  ) {
+    return unchanged("Cache-write pricing is unavailable; no cache savings were estimated.");
+  }
+
+  const writeRatioInput =
+    options.cacheWriteRatio === undefined
+      ? model.defaultCacheWriteRatio
+      : options.cacheWriteRatio;
+  if (writeRatioInput === null || writeRatioInput === undefined) {
+    return unchanged(
+      "Cache-write frequency is unknown. This estimate needs observed cache usage or an explicit write-frequency assumption."
+    );
+  }
+  const requestedWriteRatio = clamp(writeRatioInput, 0, 1);
+  if (requestedWriteRatio >= 1) {
+    return unchanged(
+      "The selected cache scenario has no cache reads, so it produces no caching savings."
+    );
+  }
+
+  // At low request volumes, model at least one cache write rather than a fraction of a write.
+  const writeRatio =
+    requestsPerMonth > 0
+      ? Math.min(1, Math.ceil(requestedWriteRatio * requestsPerMonth) / requestsPerMonth)
+      : 1;
+  const retention = options.retention ?? model.cacheDefaultRetention;
+  let writePrice: number | null = null;
+  if (model.cacheWritePricing === "standard-input") {
+    writePrice = inputPrice;
+  } else if (model.cacheWritePricing === "published-rate" && retention) {
+    writePrice =
+      rates.cacheWriteRates.find((rate) => rate.retention === retention)?.pricePer1M ??
+      null;
+  }
+  if (writePrice === null) {
+    return unchanged(
+      "A verified cache-write rate for the selected retention period is unavailable."
+    );
+  }
+
+  let storageCostPer1MWrittenTokens = 0;
+  if (model.cacheStorageStatus === "unknown") {
+    return unchanged("Cache storage pricing is unverified; no cache savings were estimated.");
+  }
+  if (model.cacheStorageStatus === "priced") {
+    const storageHours =
+      options.cacheStorageHoursPerWrite ?? model.cacheStorageHoursPerWrite;
+    if (
+      model.cacheStoragePer1MTokenHour === null ||
+      storageHours === null ||
+      storageHours === undefined
+    ) {
+      return unchanged(
+        "Cache storage is billed by duration, but no verified retention duration was supplied."
+      );
+    }
+    storageCostPer1MWrittenTokens =
+      model.cacheStoragePer1MTokenHour * storageHours;
+  }
+
   const totalInputTokensM = (requestsPerMonth * avgInputTokens) / 1_000_000;
-  const standardInputCost = totalInputTokensM * model.inputPer1M;
-
-  if (!model.supportsPromptCaching) {
-    return {
-      savings: 0,
-      effectiveInputCostAfterCache: standardInputCost,
-      applied: false,
-      note: `${model.name} does not offer discounted prompt caching on its published API tier.`,
-    };
-  }
-
-  if (prefixRatio <= 0.05) {
-    return {
-      savings: 0,
-      effectiveInputCostAfterCache: standardInputCost,
-      applied: false,
-      note: "Repeated prefix share is ≤5%, below practical caching benefit.",
-    };
-  }
-
-  // Avoid trivial inputs that rarely meet provider minimum prefix thresholds (~512-1024 tokens)
-  const prefixTokensPerReq = avgInputTokens * prefixRatio;
-  if (prefixTokensPerReq < 256) {
-    return {
-      savings: 0,
-      effectiveInputCostAfterCache: standardInputCost,
-      applied: false,
-      note: `Repeated prefix (~${Math.round(prefixTokensPerReq)} tokens) is below typical minimum cache thresholds.`,
-    };
-  }
-
   const cachedTokensM = totalInputTokensM * prefixRatio;
-  const uncachedTokensM = totalInputTokensM * (1 - prefixRatio);
-
-  // Effective blended price for the repeated prefix: mostly cache reads + occasional cache writes
-  const writeRatio = clamp(model.defaultCacheWriteRatio, 0, 0.5);
-  const readRatio = 1 - writeRatio;
-  const writePrice = model.cacheWritePer1M > 0 ? model.cacheWritePer1M : model.inputPer1M;
-  const blendedCachedRate = readRatio * model.cacheReadPer1M + writeRatio * writePrice;
-
-  const costWithCaching = uncachedTokensM * model.inputPer1M + cachedTokensM * blendedCachedRate;
+  const uncachedTokensM = totalInputTokensM - cachedTokensM;
+  const cachedRate =
+    (1 - writeRatio) * rates.cacheReadPer1M +
+    writeRatio * (writePrice + storageCostPer1MWrittenTokens);
+  const costWithCaching =
+    uncachedTokensM * inputPrice + cachedTokensM * cachedRate;
   const savings = Math.max(0, standardInputCost - costWithCaching);
-
   if (savings < 0.01) {
-    return {
-      savings: 0,
-      effectiveInputCostAfterCache: standardInputCost,
-      applied: false,
-      note: "Cache read/write pricing yields negligible savings for this prefix share.",
-    };
+    return unchanged(
+      "The selected cache-write and retention assumptions do not produce a material cost reduction."
+    );
   }
 
-  const writeNote =
-    model.cacheWritePer1M > 0
-      ? `Includes ~${Math.round(writeRatio * 100)}% cache-write overhead ($${model.cacheWritePer1M}/1M) + $${model.cacheReadPer1M}/1M reads.`
-      : `Automatic prefix caching billed at $${model.cacheReadPer1M}/1M reads (no write surcharge).`;
-
+  const storageNote =
+    model.cacheStorageStatus === "priced"
+      ? `, plus ${options.cacheStorageHoursPerWrite ?? model.cacheStorageHoursPerWrite} hour(s) of storage per write`
+      : "";
   return {
     savings,
     effectiveInputCostAfterCache: costWithCaching,
     applied: true,
-    note: writeNote,
+    note: `Scenario assumes ${Math.round((1 - writeRatio) * 100)}% cache reads and ${Math.round(writeRatio * 100)}% cache writes${retention ? ` with ${retention} retention` : ""}; write $${writePrice}/1M, read $${rates.cacheReadPer1M}/1M${storageNote}. Actual cache-hit rates vary; confirm against provider usage data.`,
   };
 }
 
@@ -134,8 +229,9 @@ export function selectCheapestEligibleModel(
   avgInputTokens: number,
   avgOutputTokens: number
 ): ModelSpec {
-  const eligible = MODEL_CATALOG.filter((m) => m.qualityTiers[taskType] >= minRank);
-  const pool = eligible.length > 0 ? eligible : MODEL_CATALOG;
+  const currentModels = getOptimizableModels();
+  const eligible = currentModels.filter((m) => m.qualityTiers[taskType] >= minRank);
+  const pool = eligible.length > 0 ? eligible : currentModels;
 
   return [...pool].sort((a, b) => {
     const costA = computeBaseMonthlyCost(a, requestsPerMonth, avgInputTokens, avgOutputTokens).total;
@@ -153,11 +249,22 @@ function selectRoutingSmallModel(
   avgInputTokens: number,
   avgOutputTokens: number
 ): ModelSpec {
-  return [...MODEL_CATALOG].sort((a, b) => {
+  return [...getOptimizableModels()].sort((a, b) => {
     const costA = computeBaseMonthlyCost(a, requestsPerMonth, avgInputTokens, avgOutputTokens).total;
     const costB = computeBaseMonthlyCost(b, requestsPerMonth, avgInputTokens, avgOutputTokens).total;
     return costA - costB;
   })[0];
+}
+
+function getOptimizableModels(): ModelSpec[] {
+  return MODEL_CATALOG.filter(
+    (model) =>
+      model.availability === "active" &&
+      model.pricingVerification === "verified" &&
+      model.recommendationStatus === "eligible" &&
+      model.inputPer1M !== null &&
+      model.outputPer1M !== null
+  );
 }
 
 function buildTradeoffNote(
@@ -184,7 +291,7 @@ function buildTradeoffNote(
   if (candidate.provider === "groq") {
     return "Open-weight LPU inference with ultra-low latency; verify structured output accuracy on your prompts.";
   }
-  if (candidate.supportsPromptCaching && candidate.supportsBatch) {
+  if (candidate.cacheStatus === "supported" && candidate.batchStatus === "supported") {
     return "Supports both prompt caching and 50% async batch pricing for additional compounding savings.";
   }
   return `${candidate.providerLabel} alternative meeting quality bar with clear unit economics.`;
@@ -303,43 +410,38 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     assumptions: canRoute ? taskMeta.routingRationale : undefined,
   });
 
-  // --- Step 3: Prompt caching (computed on TARGET models, never old model!) ---
+  // --- Step 3: Prompt caching on eligible requests only ---
+  const batchRatio = batchPct / 100;
+  const hasPublishedBatch = (model: ModelSpec) =>
+    model.batchStatus === "supported" &&
+    model.batchDiscount !== null &&
+    model.batchDiscount > 0;
+  const cacheRequestsFor = (model: ModelSpec, modelRequests: number) =>
+    hasPublishedBatch(model) && model.batchCachePolicy !== "stacks"
+      ? modelRequests * (1 - batchRatio)
+      : modelRequests;
+
   const primaryCache = computePromptCachingSavings(
     recommendedModel,
-    primaryRequests,
+    cacheRequestsFor(recommendedModel, primaryRequests),
     inputTokens,
     prefixPct
   );
   const routedCache =
     canRoute && routedRequests > 0
-      ? computePromptCachingSavings(candidateSmall, routedRequests, inputTokens, prefixPct)
+      ? computePromptCachingSavings(
+          candidateSmall,
+          cacheRequestsFor(candidateSmall, routedRequests),
+          inputTokens,
+          prefixPct
+        )
       : { savings: 0, effectiveInputCostAfterCache: 0, applied: false, note: "" };
 
   const cachingSavings = Math.max(0, primaryCache.savings + routedCache.savings);
   const postCachingCost = Math.max(0, postRoutingCost - cachingSavings);
-
-  // Compute uncached portion of post-caching cost per model so batch doesn't double-count non-stacking cache discounts
-  const primaryOutputCost = computeBaseMonthlyCost(
-    recommendedModel,
-    primaryRequests,
-    inputTokens,
-    outputTokens
-  ).outputCost;
-  const routedOutputCost = canRoute
-    ? computeBaseMonthlyCost(candidateSmall, routedRequests, inputTokens, outputTokens).outputCost
-    : 0;
-
-  const primaryStandardInput = computeBaseMonthlyCost(
-    recommendedModel,
-    primaryRequests,
-    inputTokens,
-    outputTokens
-  ).inputCost;
-  const routedStandardInput = canRoute
-    ? computeBaseMonthlyCost(candidateSmall, routedRequests, inputTokens, outputTokens).inputCost
-    : 0;
-
   const cachingApplied = cachingSavings >= 0.01;
+  const cacheNotes = [primaryCache.note, routedCache.note].filter(Boolean).join(" ");
+
   waterfall.push({
     key: "caching",
     label: "Prompt caching",
@@ -349,43 +451,41 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     monthlySavings: roundMoney(cachingSavings),
     costAfterStep: roundMoney(postCachingCost),
     applied: cachingApplied,
-    skippedReason: cachingApplied ? undefined : primaryCache.note,
+    skippedReason: cachingApplied ? undefined : cacheNotes || "Caching is unavailable for the selected pricing conditions.",
     assumptions: cachingApplied
-      ? `Calculated on the post-downgrade model (${recommendedModel.name}), never the replaced model. ${primaryCache.note}`
+      ? `Cache savings apply only to the modeled non-batch requests where cache and batch do not stack. ${cacheNotes}`
       : undefined,
   });
 
-  // --- Step 4: Batch pricing (on batch-eligible share of remaining post-caching cost) ---
-  const batchRatio = batchPct / 100;
+  // --- Step 4: Batch pricing without overlapping non-stacking cache savings ---
   let batchSavings = 0;
+  const modelTraffic = [
+    { model: recommendedModel, requests: primaryRequests },
+    ...(canRoute ? [{ model: candidateSmall, requests: routedRequests }] : []),
+  ];
 
   if (batchRatio > 0) {
-    // Primary model batch savings
-    if (recommendedModel.supportsBatch && recommendedModel.batchDiscount > 0) {
-      if (recommendedModel.batchStacksWithCache) {
-        const primaryPostCache = primaryCache.effectiveInputCostAfterCache + primaryOutputCost;
-        batchSavings += primaryPostCache * batchRatio * recommendedModel.batchDiscount;
+    for (const { model, requests: modelRequests } of modelTraffic) {
+      if (!hasPublishedBatch(model)) continue;
+      const batchRequests = modelRequests * batchRatio;
+      const batchBaseCost = computeBaseMonthlyCost(
+        model,
+        batchRequests,
+        inputTokens,
+        outputTokens
+      ).total;
+      if (model.batchCachePolicy === "stacks") {
+        const batchCache = computePromptCachingSavings(
+          model,
+          batchRequests,
+          inputTokens,
+          prefixPct
+        );
+        const postCacheBatchCost = Math.max(0, batchBaseCost - batchCache.savings);
+        batchSavings += postCacheBatchCost * model.batchDiscount!;
       } else {
-        // Conservative non-double-counting: discount only output + uncached input portion
-        const prefixRatio = clamp(prefixPct / 100, 0, 0.95);
-        const uncachedInputCost = primaryCache.applied
-          ? primaryStandardInput * (1 - prefixRatio)
-          : primaryStandardInput;
-        batchSavings += (uncachedInputCost + primaryOutputCost) * batchRatio * recommendedModel.batchDiscount;
-      }
-    }
-
-    // Routed small model batch savings
-    if (canRoute && candidateSmall.supportsBatch && candidateSmall.batchDiscount > 0) {
-      if (candidateSmall.batchStacksWithCache) {
-        const routedPostCache = routedCache.effectiveInputCostAfterCache + routedOutputCost;
-        batchSavings += routedPostCache * batchRatio * candidateSmall.batchDiscount;
-      } else {
-        const prefixRatio = clamp(prefixPct / 100, 0, 0.95);
-        const uncachedInputCost = routedCache.applied
-          ? routedStandardInput * (1 - prefixRatio)
-          : routedStandardInput;
-        batchSavings += (uncachedInputCost + routedOutputCost) * batchRatio * candidateSmall.batchDiscount;
+        // Unknown and non-stacking policies use disjoint request groups conservatively.
+        batchSavings += batchBaseCost * model.batchDiscount!;
       }
     }
   }
@@ -393,6 +493,15 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
   batchSavings = Math.min(postCachingCost, Math.max(0, batchSavings));
   const optimizedListMonthlyCost = Math.max(0, postCachingCost - batchSavings);
   const batchApplied = batchSavings >= 0.01;
+  const anyBatchSupported = modelTraffic.some(({ model }) => hasPublishedBatch(model));
+  const batchNotes = modelTraffic
+    .filter(({ model }) => hasPublishedBatch(model))
+    .map(({ model }) =>
+      model.batchCachePolicy === "stacks"
+        ? `${model.name}: batch discount stacks with caching.`
+        : `${model.name}: batch and cache are modeled on separate requests because stacking is not verified.`
+    )
+    .join(" ");
 
   waterfall.push({
     key: "batch",
@@ -405,15 +514,13 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     applied: batchApplied,
     skippedReason:
       batchPct <= 0
-        ? "0% of traffic marked as eligible for a 24-hour async window."
-        : !recommendedModel.supportsBatch
-          ? `${recommendedModel.name} does not publish a separate Batch API discount.`
+        ? "0% of traffic marked as eligible for an async processing window."
+        : !anyBatchSupported
+          ? modelTraffic.some(({ model }) => model.batchStatus === "unknown")
+            ? "Batch availability or discount is unverified for the selected model."
+            : "The selected models do not publish a Batch API discount."
           : undefined,
-    assumptions: batchApplied
-      ? recommendedModel.batchStacksWithCache
-        ? `${recommendedModel.providerLabel} stacks its ${Math.round(recommendedModel.batchDiscount * 100)}% batch discount on top of cached rates.`
-        : `Conservative non-stacking rule: ${Math.round(recommendedModel.batchDiscount * 100)}% batch discount applied to output + uncached input only.`
-      : undefined,
+    assumptions: batchApplied ? batchNotes : undefined,
   });
 
   // --- Step 5: Meterline committed capacity (flat 20% off remaining list-price spend) ---
@@ -439,7 +546,8 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     currentMonthlyCost > 0 ? (monthlyTotalSavingsWithMeterline / currentMonthlyCost) * 100 : 0;
 
   // Top 3 model options meeting quality requirement (plus current if not already in top 3? Keep cheapest 3 meeting req!)
-  const eligibleModels = MODEL_CATALOG.filter((m) => m.qualityTiers[line.taskType] >= reqMeta.minRank)
+  const eligibleModels = getOptimizableModels()
+    .filter((m) => m.qualityTiers[line.taskType] >= reqMeta.minRank)
     .map((model) => {
       const cost = computeBaseMonthlyCost(model, requests, inputTokens, outputTokens).total;
       const savingsVsCurrent = currentMonthlyCost - cost;

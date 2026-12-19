@@ -2,6 +2,7 @@ import { ExternalLink, CheckCircle2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ModelComparisonOption } from "@/types/optimizer";
 import { formatCurrency } from "@/lib/utils";
+import { formatPricePerMillion } from "@/lib/pricing";
 
 interface ModelComparisonTableProps {
   options: ModelComparisonOption[];
@@ -45,7 +46,7 @@ export function ModelComparisonTable({ options }: ModelComparisonTableProps) {
                   <span>{opt.model.providerLabel}</span>
                   <span>·</span>
                   <span>
-                    ${opt.model.inputPer1M}/${opt.model.outputPer1M} per 1M
+                    {formatPricePerMillion(opt.model.inputPer1M)} / {formatPricePerMillion(opt.model.outputPer1M)} per 1M
                   </span>
                   <a
                     href={opt.model.pricingUrl}

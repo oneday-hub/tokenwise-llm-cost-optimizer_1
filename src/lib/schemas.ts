@@ -71,13 +71,65 @@ export const workloadLineSchema = z.object({
   inferredFields: z.array(inferredFieldNameSchema).optional(),
 });
 
-export const workloadFormSchema = z.object({
-  lines: z.array(workloadLineSchema).min(1, "Add at least one workload line").max(12, "Max 12 workload lines"),
+const draftNumberFieldSchema = z.union([z.number().finite(), z.literal("")]);
+export const workloadDraftLineSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().max(80),
+  provider: z.union([providerIdSchema, z.literal("")]),
+  modelId: z.string().max(64),
+  requestsPerMonth: draftNumberFieldSchema,
+  avgInputTokens: draftNumberFieldSchema,
+  avgOutputTokens: draftNumberFieldSchema,
+  taskType: taskTypeSchema,
+  qualityRequirement: qualityRequirementSchema,
+  repeatedPrefixShare: draftNumberFieldSchema,
+  batchEligibleShare: draftNumberFieldSchema,
+  inferredFields: z.array(inferredFieldNameSchema).optional(),
 });
-
-export type WorkloadFormValues = z.infer<typeof workloadFormSchema>;
-
-/** Plain-English intake request */
+export const workloadDraftSchema = z.object({
+  lines: z.array(workloadDraftLineSchema).max(12, "Max 12 workload lines"),
+});
+export const workloadFormSchema = workloadDraftSchema
+  .superRefine((draft, context) => {
+    if (draft.lines.length === 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["lines"],
+        message: "Add at least one workload line",
+      });
+    }
+    draft.lines.forEach((line, index) => {
+      const parsed = workloadLineSchema.safeParse(line);
+      if (!parsed.success) {
+        parsed.error.issues.forEach((issue) => {
+          const providerIsEmpty = issue.path[0] === "provider" && line.provider === "";
+          const modelIsEmpty = issue.path[0] === "modelId" && line.modelId.trim() === "";
+          context.addIssue({
+            code: "custom",
+            path: ["lines", index, ...issue.path],
+            message: providerIsEmpty
+              ? "Select a provider"
+              : modelIsEmpty
+                ? "Select a model"
+                : issue.message,
+          });
+        });
+      }
+      // z.coerce.number() treats an empty string as zero, so guard this required field explicitly.
+      if (line.avgOutputTokens === "") {
+        context.addIssue({
+          code: "custom",
+          path: ["lines", index, "avgOutputTokens"],
+          message: "Enter output tokens, or use 0 if there are none.",
+        });
+      }
+    });
+  })
+  .transform((draft) => ({
+    lines: draft.lines.map((line) => workloadLineSchema.parse(line)),
+  }));
+export type WorkloadFormInput = z.input<typeof workloadFormSchema>;
+export type WorkloadFormValues = z.output<typeof workloadFormSchema>;
 export const INTAKE_MAX_CHARS = 2000;
 
 export const intakeRequestSchema = z.object({

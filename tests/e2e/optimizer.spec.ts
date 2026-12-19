@@ -1,6 +1,59 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("TokenWise core user journeys", () => {
+  test("starts empty and direct results navigation shows no sample report", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Your workload lines (0)" })).toBeVisible();
+    await expect(page.locator("#requests-0")).toHaveCount(0);
+    await expect(page.getByText("Current / mo", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Est. annual savings", { exact: true })).toHaveCount(0);
+    await page.goto("/results");
+    await expect(page.getByRole("heading", { name: "No workload to analyse yet." })).toBeVisible();
+    await expect(page.getByText(/Current monthly spend/i)).toHaveCount(0);
+  });
+  test("new workload lines are blank and cannot calculate until required values are entered", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Add workload line" }).click();
+    await expect(page.locator("#requests-0")).toHaveValue("");
+    await expect(page.locator("#input-tok-0")).toHaveValue("");
+    await expect(page.locator("#output-tok-0")).toHaveValue("");
+    await expect(page.locator("#model-0")).toContainText("Select provider first");
+    await page.locator("#provider-0").click();
+    await page.getByRole("option", { name: "OpenAI" }).click();
+    await expect(page.locator("#model-0")).toContainText("Select model");
+    await page.getByRole("button", { name: /See full cost breakdown/i }).click();
+    await expect(page).not.toHaveURL(/results/);
+    await expect(page.getByText("Select a model")).toBeVisible();
+    await expect(page.getByText("At least 1 request/month")).toBeVisible();
+    await expect(page.getByText("At least 1 input token")).toBeVisible();
+    await expect(page.getByText("Enter output tokens, or use 0 if there are none.")).toBeVisible();
+  });
+  test("reset clears the form and saved workload", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: /Support bot/i }).first().click();
+    await expect(page.locator("#requests-0")).toHaveValue("180000");
+    await page.getByRole("button", { name: "Reset workload" }).click();
+    await expect(page.getByRole("heading", { name: "Your workload lines (0)" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("tokenwise:workload:v1"))).toBeNull();
+    await page.goto("/results");
+    await expect(page.getByRole("heading", { name: "No workload to analyse yet." })).toBeVisible();
+  });
+  test("incomplete saved drafts cannot generate a report from the results route", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("tokenwise:workload:v1", JSON.stringify({
+        lines: [{
+          id: "incomplete", name: "", provider: "", modelId: "",
+          requestsPerMonth: "", avgInputTokens: "", avgOutputTokens: "",
+          taskType: "chat", qualityRequirement: "balanced",
+          repeatedPrefixShare: 0, batchEligibleShare: 0
+        }]
+      }));
+    });
+    await page.goto("/results");
+    await expect(page.getByRole("heading", { name: "No workload to analyse yet." })).toBeVisible();
+    await expect(page.getByText(/Current monthly spend/i)).toHaveCount(0);
+  });
+
   test("loads landing page, persists manual changes across reload, and renders results + shareable report", async ({
     page,
   }) => {
@@ -12,7 +65,7 @@ test.describe("TokenWise core user journeys", () => {
     ).toBeVisible();
 
     // Load the Support bot + ticket tagger preset
-    await page.getByRole("button", { name: /Support bot \+ ticket tagger/i }).click();
+    await page.getByRole("button", { name: /Support bot \+ ticket tagger/i }).first().click();
 
     // Verify workload cards rendered and edit requests/mo
     const reqInput = page.locator("#requests-0");

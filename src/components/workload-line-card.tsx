@@ -18,23 +18,23 @@ import {
 } from "@/components/ui/select";
 import {
   ALL_PROVIDER_IDS,
-  getDefaultModelForProvider,
   getModelById,
   getModelsByProvider,
+  formatPricePerMillion,
   PROVIDER_META,
   QUALITY_REQ_META,
   TASK_TYPE_META,
 } from "@/lib/pricing";
-import { WorkloadFormValues } from "@/lib/schemas";
+import { providerIdSchema, workloadLineSchema, WorkloadFormInput } from "@/lib/schemas";
 import { computeBaseMonthlyCost } from "@/lib/cost-engine";
 import { formatCurrency } from "@/lib/utils";
 import { InferredFieldName, ProviderId, QualityRequirement, TaskType } from "@/types/optimizer";
 
 interface WorkloadLineCardProps {
   index: number;
-  control: Control<WorkloadFormValues>;
-  setValue: UseFormSetValue<WorkloadFormValues>;
-  errors: FieldErrors<WorkloadFormValues>;
+  control: Control<WorkloadFormInput>;
+  setValue: UseFormSetValue<WorkloadFormInput>;
+  errors: FieldErrors<WorkloadFormInput>;
   canRemove: boolean;
   onRemove: () => void;
 }
@@ -66,18 +66,21 @@ export function WorkloadLineCard({
     setValue(`lines.${index}.inferredFields`, next, { shouldDirty: true });
   };
 
-  const provider = (line?.provider ?? "openai") as ProviderId;
-  const providerModels = getModelsByProvider(provider);
-  const selectedModel = getModelById(line?.modelId ?? "") ?? providerModels[0];
-
+  const providerResult = providerIdSchema.safeParse(line?.provider);
+  const provider = providerResult.success ? providerResult.data : null;
+  const providerModels = provider ? getModelsByProvider(provider) : [];
+  const modelCandidate = getModelById(line?.modelId ?? "");
+  const selectedModel = modelCandidate?.provider === provider ? modelCandidate : undefined;
   const liveMonthlyCost = React.useMemo(() => {
-    if (!selectedModel) return 0;
-    const req = Number(line?.requestsPerMonth) || 0;
-    const inp = Number(line?.avgInputTokens) || 0;
-    const out = Number(line?.avgOutputTokens) || 0;
-    return computeBaseMonthlyCost(selectedModel, req, inp, out).total;
-  }, [selectedModel, line?.requestsPerMonth, line?.avgInputTokens, line?.avgOutputTokens]);
-
+    const parsed = workloadLineSchema.safeParse(line);
+    if (!parsed.success || !selectedModel) return null;
+    return computeBaseMonthlyCost(
+      selectedModel,
+      parsed.data.requestsPerMonth,
+      parsed.data.avgInputTokens,
+      parsed.data.avgOutputTokens
+    ).total;
+  }, [line, selectedModel]);
   const lineErrors = errors.lines?.[index];
 
   return (
@@ -113,7 +116,7 @@ export function WorkloadLineCard({
               Current list/mo
             </div>
             <div className="font-mono text-sm font-bold text-foreground tabular-nums">
-              {formatCurrency(liveMonthlyCost)}
+              {liveMonthlyCost === null ? "--" : formatCurrency(liveMonthlyCost)}
             </div>
           </div>
           {canRemove && (
@@ -136,7 +139,12 @@ export function WorkloadLineCard({
         {lineErrors?.name && (
           <p className="text-xs font-medium text-red-600">{lineErrors.name.message}</p>
         )}
-
+        {lineErrors?.provider && (
+          <p className="text-xs font-medium text-red-600">{lineErrors.provider.message}</p>
+        )}
+        {lineErrors?.modelId && (
+          <p className="text-xs font-medium text-red-600">{lineErrors.modelId.message}</p>
+        )}
         {/* Row 1: Provider, Model, Task Type, Quality Requirement */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {/* Provider */}
@@ -155,8 +163,8 @@ export function WorkloadLineCard({
                     field.onChange(nextProvider);
                     clearInferred("provider");
                     clearInferred("modelId");
-                    const fallbackModel = getDefaultModelForProvider(nextProvider);
-                    setValue(`lines.${index}.modelId`, fallbackModel.id, {
+                    const selectedModelId = "";
+                    setValue(`lines.${index}.modelId`, selectedModelId, {
                       shouldDirty: true,
                       shouldValidate: true,
                     });
@@ -189,20 +197,23 @@ export function WorkloadLineCard({
               render={({ field }) => (
                 <Select
                   value={field.value}
+                  disabled={!provider}
                   onValueChange={(val) => {
                     field.onChange(val);
                     clearInferred("modelId");
                   }}
                 >
                   <SelectTrigger id={`model-${index}`}>
-                    <SelectValue placeholder="Select model" />
+                    <SelectValue placeholder={provider ? "Select model" : "Select provider first"} />
                   </SelectTrigger>
                   <SelectContent>
                     {providerModels.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
                         <span>{m.name}</span>
                         <span className="ml-2 text-xs text-slate-400">
-                          ${m.inputPer1M}/${m.outputPer1M}
+                          {formatPricePerMillion(m.inputPer1M)} in / {formatPricePerMillion(m.outputPer1M)} out per 1M
+                          {m.availability === "preview" ? " · Preview" : ""}
+                          {m.recommendationStatus === "review-required" ? " · Evaluation review required" : ""}
                         </span>
                       </SelectItem>
                     ))}
@@ -441,18 +452,26 @@ export function WorkloadLineCard({
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
             <Info className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
             <span className="font-mono">
-              ${selectedModel.inputPer1M.toFixed(2)} in / ${selectedModel.outputPer1M.toFixed(2)} out per 1M
+              {formatPricePerMillion(selectedModel.inputPer1M)} in / {formatPricePerMillion(selectedModel.outputPer1M)} out per 1M
             </span>
             <span>·</span>
-            <Badge variant={selectedModel.supportsPromptCaching ? "savings" : "secondary"} className="text-[10px] py-0">
-              {selectedModel.supportsPromptCaching
-                ? `Cache read $${selectedModel.cacheReadPer1M}/1M`
-                : "No prompt cache"}
+            <Badge variant={selectedModel.cacheStatus === "supported" ? "savings" : "secondary"} className="text-[10px] py-0">
+              {selectedModel.cacheStatus === "unsupported"
+                ? "No prompt cache"
+                : selectedModel.cacheStatus === "unknown"
+                  ? "Cache support unverified"
+                  : selectedModel.cacheStorageStatus === "priced" && selectedModel.cacheStorageHoursPerWrite === null
+                    ? "Cache storage duration required"
+                    : selectedModel.cacheMinPrefixTokens === null || selectedModel.cacheReadPer1M === null || selectedModel.defaultCacheWriteRatio === null
+                      ? "Cache pricing incomplete"
+                      : `Cache read ${formatPricePerMillion(selectedModel.cacheReadPer1M)}/1M`}
             </Badge>
-            <Badge variant={selectedModel.supportsBatch ? "accent" : "secondary"} className="text-[10px] py-0">
-              {selectedModel.supportsBatch
+            <Badge variant={selectedModel.batchStatus === "supported" ? "accent" : "secondary"} className="text-[10px] py-0">
+              {selectedModel.batchStatus === "supported" && selectedModel.batchDiscount !== null
                 ? `Batch -${Math.round(selectedModel.batchDiscount * 100)}%`
-                : "No batch API"}
+                : selectedModel.batchStatus === "unknown"
+                  ? "Batch pricing unverified"
+                  : "No batch API"}
             </Badge>
           </div>
         )}

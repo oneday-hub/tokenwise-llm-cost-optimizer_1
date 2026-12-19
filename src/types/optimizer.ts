@@ -24,31 +24,69 @@ export type QualityRequirement = "frontier" | "balanced" | "cheapest";
  */
 export type QualityTierRank = 1 | 2 | 3;
 
+export type ModelAvailability = "active" | "preview" | "deprecated";
+export type PricingVerification = "verified" | "unverified";
+export type CapabilityStatus = "supported" | "unsupported" | "unknown";
+export type RecommendationStatus = "eligible" | "review-required";
+export type CacheRetention = "5m" | "30m" | "1h" | "12h" | "automatic";
+
+export interface CacheWriteRate {
+  retention: CacheRetention;
+  /** Total cache-write rate per 1M tokens; null means use the stated pricing status. */
+  pricePer1M: number | null;
+}
+
+export interface LongContextPricing {
+  /** Above this per-request input count, these rates apply to the entire request. */
+  thresholdInputTokens: number;
+  inputPer1M: number | null;
+  outputPer1M: number | null;
+  cacheReadPer1M: number | null;
+  cacheWriteRates?: CacheWriteRate[];
+}
+
 export interface ModelSpec {
   id: string;
+  /** The identifier accepted by the provider API (distinct from TokenWise's id). */
+  providerModelId: string;
   provider: ProviderId;
   providerLabel: string;
   name: string;
   sizeTier: ModelSizeTier;
-  contextWindow: number;
-  inputPer1M: number;
-  outputPer1M: number;
-  supportsPromptCaching: boolean;
-  /** Cost per 1M tokens for writing to prompt cache (0 if automatic / no surcharge) */
-  cacheWritePer1M: number;
-  /** Cost per 1M tokens for reading cached prefix tokens */
-  cacheReadPer1M: number;
-  /** Approximate fraction of repeated prefix hits that require cache write vs read (e.g., 0.05 = 1 write per 20 reads) */
-  defaultCacheWriteRatio: number;
-  supportsBatch: boolean;
-  /** Discount fraction (0..1) on standard input & output for async 24h batch jobs */
-  batchDiscount: number;
-  /** Whether provider explicitly stacks batch discount on top of cached reads */
-  batchStacksWithCache: boolean;
+  availability: ModelAvailability;
+  pricingVerification: PricingVerification;
+  /** Review-required candidates remain selectable but are withheld from auto-recommendations. */
+  recommendationStatus: RecommendationStatus;
+  currency: "USD";
+  priceUnit: "per-1m-tokens";
+  contextWindow: number | null;
+  inputPer1M: number | null;
+  outputPer1M: number | null;
+  longContextPricing?: LongContextPricing;
+  cacheStatus: CapabilityStatus;
+  cacheMinPrefixTokens: number | null;
+  cacheReadPer1M: number | null;
+  /** "standard-input" means a cache miss/write is billed at regular input price. */
+  cacheWritePricing: "published-rate" | "standard-input" | "unknown" | "unsupported";
+  cacheWriteRates: CacheWriteRate[];
+  cacheDefaultRetention: CacheRetention | null;
+  /** Scenario assumption: fraction of repeated-prefix token volume rewritten. */
+  defaultCacheWriteRatio: number | null;
+  cacheStorageStatus: "none" | "priced" | "unknown";
+  /** USD per 1M cached tokens per hour, if the provider charges storage. */
+  cacheStoragePer1MTokenHour: number | null;
+  /** Required to estimate billed storage; null means unavailable in current inputs. */
+  cacheStorageHoursPerWrite: number | null;
+  batchStatus: CapabilityStatus;
+  /** Discount fraction (0..1) for supported async batch requests. */
+  batchDiscount: number | null;
+  /** Whether cache pricing can be combined with batch pricing. */
+  batchCachePolicy: "stacks" | "does-not-stack" | "unknown";
   /** Optional note shown in UI & PRICING_SOURCES.md */
   pricingNote?: string;
   pricingUrl: string;
   checkedDate: string;
+  /** All catalog prices use `currency` and `priceUnit`; an unknown value is null. */
   qualityTiers: Record<TaskType, QualityTierRank>;
   tierRationale: string;
   tierSourceUrl: string;

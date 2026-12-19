@@ -18,9 +18,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { IntakePanel } from "@/components/intake-panel";
 import { WorkloadLineCard } from "@/components/workload-line-card";
 import { calculateOptimizationReport } from "@/lib/cost-engine";
-import { DEFAULT_WORKLOAD_LINES, WORKLOAD_PRESETS } from "@/lib/presets";
-import { workloadFormSchema, WorkloadFormValues } from "@/lib/schemas";
-import { loadWorkloadFromStorage, saveWorkloadToStorage } from "@/lib/storage";
+import { WORKLOAD_PRESETS } from "@/lib/presets";
+import { workloadFormSchema, WorkloadFormInput, WorkloadFormValues } from "@/lib/schemas";
+import {
+  clearWorkloadStorage,
+  loadWorkloadDraftFromStorage,
+  saveWorkloadDraftToStorage,
+  saveWorkloadToStorage,
+} from "@/lib/storage";
 import { formatCurrency, makeId } from "@/lib/utils";
 import { WorkloadLineInput } from "@/types/optimizer";
 
@@ -29,6 +34,7 @@ export function WorkloadForm() {
   const [hydrated, setHydrated] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<"ai" | "manual">("ai");
   const [reviewBanner, setReviewBanner] = React.useState<string | null>(null);
+  const [submitAttempted, setSubmitAttempted] = React.useState(false);
   const formSectionRef = React.useRef<HTMLDivElement>(null);
 
   const {
@@ -37,10 +43,10 @@ export function WorkloadForm() {
     setValue,
     reset,
     formState: { errors },
-  } = useForm<WorkloadFormValues>({
+  } = useForm<WorkloadFormInput, unknown, WorkloadFormValues>({
     resolver: zodResolver(workloadFormSchema),
     defaultValues: {
-      lines: DEFAULT_WORKLOAD_LINES,
+      lines: [],
     },
     mode: "onChange",
   });
@@ -55,20 +61,17 @@ export function WorkloadForm() {
 
   // Hydrate persisted workload from localStorage on client mount
   React.useEffect(() => {
-    const stored = loadWorkloadFromStorage();
-    if (stored && stored.length > 0) {
+    const stored = loadWorkloadDraftFromStorage();
+    if (stored) {
       reset({ lines: stored });
     }
     setHydrated(true);
   }, [reset]);
 
-  // Persist every valid edit to localStorage across page reloads
+  // Persist incomplete drafts too; only the strict form schema can unlock calculations.
   React.useEffect(() => {
     if (!hydrated) return;
-    const validLines = watchedLines as WorkloadLineInput[];
-    if (validLines.length > 0) {
-      saveWorkloadToStorage(validLines);
-    }
+    saveWorkloadDraftToStorage(watchedLines);
   }, [hydrated, watchedLines]);
 
   const hasUnreviewedInferred = watchedLines.some(
@@ -87,6 +90,7 @@ export function WorkloadForm() {
     replace(lines);
     saveWorkloadToStorage(lines);
     setReviewBanner(assumptionsNote);
+    setSubmitAttempted(false);
     setActiveTab("manual");
     setTimeout(() => {
       formSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -100,21 +104,22 @@ export function WorkloadForm() {
     replace(fresh);
     saveWorkloadToStorage(fresh);
     setReviewBanner(null);
+    setSubmitAttempted(false);
     setActiveTab("manual");
   };
 
   const handleAddLine = () => {
     append({
       id: makeId("line"),
-      name: `Workload ${fields.length + 1}`,
-      provider: "openai",
-      modelId: "gpt-4o",
-      requestsPerMonth: 50_000,
-      avgInputTokens: 1_200,
-      avgOutputTokens: 300,
+      name: "",
+      provider: "",
+      modelId: "",
+      requestsPerMonth: "",
+      avgInputTokens: "",
+      avgOutputTokens: "",
       taskType: "chat",
       qualityRequirement: "balanced",
-      repeatedPrefixShare: 20,
+      repeatedPrefixShare: 0,
       batchEligibleShare: 0,
       inferredFields: [],
     });
@@ -124,8 +129,10 @@ export function WorkloadForm() {
     // Clear inferred tags once user explicitly approves & calculates
     const approvedLines = values.lines.map((l) => ({ ...l, inferredFields: [] }));
     saveWorkloadToStorage(approvedLines);
+    setSubmitAttempted(false);
     router.push("/results");
   };
+  const onInvalid = () => setSubmitAttempted(true);
 
   return (
     <div id="optimizer" className="scroll-mt-24 space-y-6">
@@ -133,7 +140,7 @@ export function WorkloadForm() {
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 mr-1">
-            Load preset:
+            Example presets: load sample data
           </span>
           {WORKLOAD_PRESETS.map((preset) => (
             <button
@@ -152,13 +159,16 @@ export function WorkloadForm() {
         <button
           type="button"
           onClick={() => {
-            replace(DEFAULT_WORKLOAD_LINES);
+            reset({ lines: [] });
+            clearWorkloadStorage();
             setReviewBanner(null);
+            setSubmitAttempted(false);
+            setActiveTab("manual");
           }}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-foreground cursor-pointer self-start sm:self-auto"
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          Reset defaults
+          Reset workload
         </button>
       </div>
 
@@ -187,7 +197,7 @@ export function WorkloadForm() {
 
         <TabsContent value="manual">
           <p className="text-sm text-slate-600">
-            Adjust exact models, monthly request volumes, token counts, and caching/batch eligibility. Your entries persist automatically in this browser.
+            Enter your actual models, monthly request volumes, and token counts. Example presets are illustrative sample data; your entries persist in this browser.
           </p>
         </TabsContent>
       </Tabs>
@@ -195,7 +205,7 @@ export function WorkloadForm() {
       {/* Structured Workload Lines Form */}
       <form
         ref={formSectionRef as unknown as React.RefObject<HTMLFormElement>}
-        onSubmit={handleSubmit(onSubmit)}
+        onSubmit={handleSubmit(onSubmit, onInvalid)}
         className="scroll-mt-24 space-y-4"
         noValidate
       >
@@ -224,24 +234,33 @@ export function WorkloadForm() {
           </Button>
         </div>
 
-        <div className="space-y-4">
-          {fields.map((field, index) => (
-            <WorkloadLineCard
-              key={field.id}
-              index={index}
-              control={control}
-              setValue={setValue}
-              errors={errors}
-              canRemove={fields.length > 1}
-              onRemove={() => remove(index)}
-            />
-          ))}
-        </div>
-
-        {errors.lines?.root?.message && (
-          <p className="text-sm font-medium text-red-600">{errors.lines.root.message}</p>
+        {fields.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center">
+            <p className="font-medium text-slate-800">No workload lines yet.</p>
+            <p className="mt-1 text-sm text-slate-500">
+              Add a workload line or choose an example preset. No sample usage is applied automatically.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {fields.map((field, index) => (
+              <WorkloadLineCard
+                key={field.id}
+                index={index}
+                control={control}
+                setValue={setValue}
+                errors={errors}
+                canRemove={true}
+                onRemove={() => remove(index)}
+              />
+            ))}
+          </div>
         )}
-
+        {submitAttempted && fields.length === 0 && (
+          <p role="alert" className="text-sm font-medium text-red-600">
+            Add at least one workload line before calculating.
+          </p>
+        )}
         {/* Sticky action / live teaser bar */}
         <div className="sticky bottom-4 z-30 rounded-xl border border-slate-800/15 bg-slate-900 p-4 text-white shadow-xl sm:px-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

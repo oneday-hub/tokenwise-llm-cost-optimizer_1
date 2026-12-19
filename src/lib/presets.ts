@@ -94,13 +94,13 @@ export const WORKLOAD_PRESETS: WorkloadPreset[] = [
     id: "already-efficient",
     label: "Already-efficient stack",
     badge: "< $50/mo savings",
-    description: "Lean indie app already running Llama 3.1 8B on Groq for tagging and small volume.",
+    description: "Lean indie app already running Ministral 3 3B for tagging and small volume.",
     lines: [
       {
         id: "preset_lean_tagger",
         name: "Feedback sentiment tagger",
-        provider: "groq",
-        modelId: "llama-3.1-8b-instant",
+        provider: "mistral",
+        modelId: "ministral-3-3b",
         requestsPerMonth: 35_000,
         avgInputTokens: 450,
         avgOutputTokens: 35,
