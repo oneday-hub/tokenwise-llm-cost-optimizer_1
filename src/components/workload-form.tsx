@@ -18,9 +18,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { IntakePanel } from "@/components/intake-panel";
 import { WorkloadLineCard } from "@/components/workload-line-card";
 import { calculateOptimizationReport } from "@/lib/cost-engine";
-import { DEFAULT_WORKLOAD_LINES, WORKLOAD_PRESETS } from "@/lib/presets";
+import { WORKLOAD_PRESETS } from "@/lib/presets";
 import { workloadFormSchema, WorkloadFormValues } from "@/lib/schemas";
-import { loadWorkloadFromStorage, saveWorkloadToStorage } from "@/lib/storage";
+import { clearWorkloadStorage, loadWorkloadFromStorage, saveWorkloadToStorage } from "@/lib/storage";
 import { formatCurrency, makeId } from "@/lib/utils";
 import { WorkloadLineInput } from "@/types/optimizer";
 
@@ -40,7 +40,7 @@ export function WorkloadForm() {
   } = useForm<WorkloadFormValues>({
     resolver: zodResolver(workloadFormSchema),
     defaultValues: {
-      lines: DEFAULT_WORKLOAD_LINES,
+      lines: [],
     },
     mode: "onChange",
   });
@@ -68,6 +68,8 @@ export function WorkloadForm() {
     const validLines = watchedLines as WorkloadLineInput[];
     if (validLines.length > 0) {
       saveWorkloadToStorage(validLines);
+    } else {
+      clearWorkloadStorage();
     }
   }, [hydrated, watchedLines]);
 
@@ -106,18 +108,18 @@ export function WorkloadForm() {
   const handleAddLine = () => {
     append({
       id: makeId("line"),
-      name: `Workload ${fields.length + 1}`,
-      provider: "openai",
-      modelId: "gpt-4o",
-      requestsPerMonth: 50_000,
-      avgInputTokens: 1_200,
-      avgOutputTokens: 300,
-      taskType: "chat",
-      qualityRequirement: "balanced",
-      repeatedPrefixShare: 20,
+      name: "",
+      provider: undefined,
+      modelId: "",
+      requestsPerMonth: undefined,
+      avgInputTokens: undefined,
+      avgOutputTokens: undefined,
+      taskType: undefined,
+      qualityRequirement: undefined,
+      repeatedPrefixShare: 0,
       batchEligibleShare: 0,
       inferredFields: [],
-    });
+    } as unknown as WorkloadLineInput);
   };
 
   const onSubmit = (values: WorkloadFormValues) => {
@@ -152,13 +154,16 @@ export function WorkloadForm() {
         <button
           type="button"
           onClick={() => {
-            replace(DEFAULT_WORKLOAD_LINES);
+            replace([]);
+            clearWorkloadStorage();
             setReviewBanner(null);
+            setActiveTab("ai");
           }}
+          disabled={fields.length === 0}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-foreground cursor-pointer self-start sm:self-auto"
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          Reset defaults
+          Clear workloads
         </button>
       </div>
 
@@ -224,6 +229,18 @@ export function WorkloadForm() {
           </Button>
         </div>
 
+        {fields.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-5 py-8 text-center">
+            <p className="text-sm font-semibold text-slate-800">No workload lines yet</p>
+            <p className="mx-auto mt-1 max-w-lg text-xs leading-relaxed text-slate-600">
+              Describe your workload above with plain-English intake, or add a blank workload line to enter your details manually. We never prefill sample usage as if it were yours.
+            </p>
+            <Button type="button" variant="outline" size="sm" className="mt-4" onClick={handleAddLine}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Add your first workload
+            </Button>
+          </div>
+        ) : (
         <div className="space-y-4">
           {fields.map((field, index) => (
             <WorkloadLineCard
@@ -232,11 +249,12 @@ export function WorkloadForm() {
               control={control}
               setValue={setValue}
               errors={errors}
-              canRemove={fields.length > 1}
+              canRemove={fields.length > 0}
               onRemove={() => remove(index)}
             />
           ))}
         </div>
+        )}
 
         {errors.lines?.root?.message && (
           <p className="text-sm font-medium text-red-600">{errors.lines.root.message}</p>
