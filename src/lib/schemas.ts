@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getModelById } from "@/lib/pricing";
 
 export const providerIdSchema = z.enum([
   "openai",
@@ -33,7 +34,7 @@ export const inferredFieldNameSchema = z.enum([
   "batchEligibleShare",
 ]);
 
-export const workloadLineSchema = z.object({
+const workloadLineBaseSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().trim().min(1, "Give this workload line a short name").max(80),
   provider: providerIdSchema,
@@ -69,6 +70,23 @@ export const workloadLineSchema = z.object({
     .min(0, "0% to 100%")
     .max(100, "Max 100% batch eligible"),
   inferredFields: z.array(inferredFieldNameSchema).optional(),
+});
+
+export const workloadLineSchema = workloadLineBaseSchema.superRefine((line, context) => {
+  const model = getModelById(line.modelId);
+  if (!model) {
+    context.addIssue({
+      code: "custom",
+      path: ["modelId"],
+      message: `Unknown model identifier: ${line.modelId}`,
+    });
+  } else if (model.provider !== line.provider) {
+    context.addIssue({
+      code: "custom",
+      path: ["modelId"],
+      message: `${model.name} belongs to ${model.providerLabel}, not the selected provider.`,
+    });
+  }
 });
 
 const draftNumberFieldSchema = z.union([z.number().finite(), z.literal("")]);
@@ -141,7 +159,7 @@ export const intakeRequestSchema = z.object({
 });
 
 /** Strict structured JSON output expected from OpenAI intake parser */
-export const intakeLineOutputSchema = z.object({
+const intakeLineOutputBaseSchema = z.object({
   name: z.string().trim().min(1).max(80),
   provider: providerIdSchema,
   modelId: z.string().min(1).max(64),
@@ -153,6 +171,22 @@ export const intakeLineOutputSchema = z.object({
   repeatedPrefixShare: z.number().min(0).max(95),
   batchEligibleShare: z.number().min(0).max(100),
   inferredFields: z.array(inferredFieldNameSchema).default([]),
+});
+export const intakeLineOutputSchema = intakeLineOutputBaseSchema.superRefine((line, context) => {
+  const model = getModelById(line.modelId);
+  if (!model) {
+    context.addIssue({
+      code: "custom",
+      path: ["modelId"],
+      message: `Unknown model identifier: ${line.modelId}`,
+    });
+  } else if (model.provider !== line.provider) {
+    context.addIssue({
+      code: "custom",
+      path: ["modelId"],
+      message: `${model.name} belongs to ${model.providerLabel}, not the selected provider.`,
+    });
+  }
 });
 
 export const intakeOutputSchema = z.object({

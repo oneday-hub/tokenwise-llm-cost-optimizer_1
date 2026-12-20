@@ -3,6 +3,9 @@ import {
   calculateOptimizationReport,
   computeBaseMonthlyCost,
   computePromptCachingSavings,
+  OptimizationInputError,
+  selectCheapestEligibleModel,
+  selectRoutingSmallModel,
   METERLINE_DISCOUNT_RATE,
   optimizeWorkloadLine,
 } from "@/lib/cost-engine";
@@ -12,7 +15,114 @@ import {
   MODEL_CATALOG,
   ALL_PROVIDER_IDS,
 } from "@/lib/pricing";
+import { workloadLineSchema } from "@/lib/schemas";
 import { WorkloadLineInput } from "@/types/optimizer";
+
+function qualityTestLine(overrides: Partial<WorkloadLineInput> = {}): WorkloadLineInput {
+  return {
+    id: "quality-test-line",
+    name: "Quality test workload",
+    provider: "openai",
+    modelId: "gpt-6.3-astra",
+    requestsPerMonth: 20_000,
+    avgInputTokens: 1_500,
+    avgOutputTokens: 300,
+    taskType: "code",
+    qualityRequirement: "balanced",
+    repeatedPrefixShare: 0,
+    batchEligibleShare: 0,
+    ...overrides,
+  };
+}
+
+describe("Quality-constrained model selection", () => {
+  it("rejects unknown model IDs instead of using the first catalog entry", () => {
+    const line = qualityTestLine({ modelId: "not-in-catalog" });
+    expect(() => optimizeWorkloadLine(line)).toThrow(OptimizationInputError);
+    expect(() => optimizeWorkloadLine(line)).toThrow("Unknown model identifier: not-in-catalog");
+    expect(workloadLineSchema.safeParse(line).success).toBe(false);
+  });
+
+  it("rejects provider/model mismatches in validation and calculation paths", () => {
+    const line = qualityTestLine({ provider: "anthropic", modelId: "gpt-4o" });
+    expect(workloadLineSchema.safeParse(line).success).toBe(false);
+    expect(() => optimizeWorkloadLine(line)).toThrow("belongs to OpenAI");
+  });
+
+  it("returns no eligible model and preserves baseline cost when the eligible set is empty", () => {
+    const current = getModelById("gpt-6-luna")!;
+    expect(selectCheapestEligibleModel("code", 3, 20_000, 1_500, 300, [])).toBeNull();
+
+    const result = optimizeWorkloadLine(
+      qualityTestLine({ modelId: current.id, qualityRequirement: "frontier" }),
+      []
+    );
+    expect(result.recommendedModel).toBeNull();
+    expect(result.qualityStatus).toBe("no-qualifying-alternative");
+    expect(result.currentModelMeetsRequirement).toBe(false);
+    expect(result.optimizedListMonthlyCost).toBe(result.currentMonthlyCost);
+    expect(result.leverBreakdown.downgrade).toBe(0);
+    expect(result.leverBreakdown.routing).toBe(0);
+    expect(result.leverBreakdown.caching).toBe(0);
+    expect(result.leverBreakdown.batch).toBe(0);
+    expect(result.oneSentenceReason).toContain("No qualifying alternative found.");
+  });
+
+  it("selects a more expensive model when the current model is below the quality floor", () => {
+    const result = optimizeWorkloadLine(
+      qualityTestLine({ modelId: "gpt-6-luna", qualityRequirement: "frontier" })
+    );
+    expect(result.currentModelMeetsRequirement).toBe(false);
+    expect(result.qualityStatus).toBe("upgrade-required");
+    expect(result.recommendedModel).not.toBeNull();
+    expect(result.recommendedModel?.qualityTiers.code).toBeGreaterThanOrEqual(3);
+    expect(result.monthlyCostIncrease).toBeGreaterThan(0);
+    expect(result.waterfall[0].monthlyCostIncrease).toBeGreaterThan(0);
+    expect(result.oneSentenceReason).toContain("below the modeled");
+  });
+
+  it("filters cheaper models below the minimum task-specific quality rank", () => {
+    const current = getModelById("gpt-6-luna")!;
+    const codeCandidate = selectCheapestEligibleModel("code", 2, 20_000, 1_500, 300, [current]);
+    const classificationCandidate = selectCheapestEligibleModel(
+      "classification",
+      2,
+      20_000,
+      1_500,
+      300,
+      [current]
+    );
+    expect(codeCandidate).toBeNull();
+    expect(classificationCandidate?.id).toBe("gpt-6-luna");
+  });
+
+  it("does not route code traffic to a small model below the selected floor", () => {
+    expect(selectRoutingSmallModel("code", 2, 20_000, 1_500, 300)).toBeNull();
+    const result = optimizeWorkloadLine(
+      qualityTestLine({ modelId: "gpt-4.1", qualityRequirement: "balanced" })
+    );
+    expect(result.routingSmallModel).toBeNull();
+    expect(result.routingEasyShare).toBe(0);
+    expect(result.waterfall.find((step) => step.key === "routing")?.skippedReason).toContain(
+      "No small model meets"
+    );
+  });
+
+  it("excludes placements marked unverified from automatic quality recommendations", () => {
+    const reviewRequired = getModelById("groq-gpt-oss-20b")!;
+    expect(reviewRequired.qualityEvidence.code.status).toBe("unverified");
+    expect(
+      selectCheapestEligibleModel("code", 1, 20_000, 1_500, 300, [reviewRequired])
+    ).toBeNull();
+  });
+
+  it("exposes benchmark-informed coding evidence without treating it as an equivalence claim", () => {
+    const astra = getModelById("gpt-6.3-astra")!;
+    expect(astra.qualityEvidence.code.status).toBe("benchmark-informed");
+    expect(astra.qualityEvidence.code.sourceUrls.length).toBeGreaterThan(0);
+    expect(astra.qualityEvidence.chat.status).toBe("heuristic");
+  });
+});
 
 describe("Pricing catalog integrity", () => {
   it("covers all 6 required providers with flagship, mid-tier, and smallest models", () => {
@@ -77,7 +187,7 @@ describe("Pricing catalog integrity", () => {
       repeatedPrefixShare: 0,
       batchEligibleShare: 0,
     });
-    expect(result.recommendedModel.availability).not.toBe("deprecated");
+    expect(result.recommendedModel?.availability).not.toBe("deprecated");
     expect(result.topThreeOptions.every((option) => option.model.availability !== "deprecated")).toBe(true);
     expect(result.topThreeOptions.every((option) => option.model.recommendationStatus === "eligible")).toBe(true);
   });
@@ -152,7 +262,7 @@ describe("optimizeWorkloadLine — deterministic waterfall & non-double-counting
     };
 
     const result = optimizeWorkloadLine(line);
-    expect(result.recommendedModel.qualityTiers.code).toBe(3);
+    expect(result.recommendedModel?.qualityTiers.code).toBe(3);
     expect(result.routingEasyShare).toBe(0);
     expect(result.leverBreakdown.routing).toBe(0);
     const routingStep = result.waterfall.find((w) => w.key === "routing")!;
@@ -263,19 +373,24 @@ describe("optimizeWorkloadLine — deterministic waterfall & non-double-counting
       avgInputTokens: 4_000,
       avgOutputTokens: 400,
       taskType: "code",
-      qualityRequirement: "frontier",
+      qualityRequirement: "balanced",
       repeatedPrefixShare: 50,
       batchEligibleShare: 50,
     };
-    const result = optimizeWorkloadLine(line);
+    const mistralModel = getModelById("mistral-large-4");
+    if (!mistralModel) throw new Error("Mistral Large 4 must exist in the model catalog.");
+    const result = optimizeWorkloadLine(line, [mistralModel]);
+    const recommendedModel = result.recommendedModel;
+    expect(recommendedModel).not.toBeNull();
+    if (!recommendedModel) throw new Error("Expected a quality-qualified model.");
     const expectedCache = computePromptCachingSavings(
-      result.recommendedModel,
+      recommendedModel,
       line.requestsPerMonth * 0.5,
       line.avgInputTokens,
       line.repeatedPrefixShare
     ).savings;
     const expectedBatch = computeBaseMonthlyCost(
-      result.recommendedModel,
+      recommendedModel,
       line.requestsPerMonth * 0.5,
       line.avgInputTokens,
       line.avgOutputTokens

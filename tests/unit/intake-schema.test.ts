@@ -50,6 +50,27 @@ describe("LLM intake output validation", () => {
     }
   });
 
+  it("rejects unknown model IDs and provider/model mismatches from AI output", () => {
+    const baseLine = {
+      name: "Generated workload",
+      provider: "openai",
+      modelId: "not-in-catalog",
+      requestsPerMonth: 1000,
+      avgInputTokens: 500,
+      avgOutputTokens: 100,
+      taskType: "chat",
+      qualityRequirement: "balanced",
+      repeatedPrefixShare: 10,
+      batchEligibleShare: 0,
+    };
+    expect(intakeOutputSchema.safeParse({ lines: [baseLine] }).success).toBe(false);
+    expect(
+      intakeOutputSchema.safeParse({
+        lines: [{ ...baseLine, provider: "anthropic", modelId: "gpt-4o" }],
+      }).success
+    ).toBe(false);
+  });
+
   it("rejects hallucinated provider, negative token counts, and empty lines", () => {
     const badProvider = intakeOutputSchema.safeParse({
       lines: [

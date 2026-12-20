@@ -23,6 +23,13 @@ export type QualityRequirement = "frontier" | "balanced" | "cheapest";
  * 3 = Frontier, 2 = Balanced / Production Good-Enough, 1 = Fast / Small Utility
  */
 export type QualityTierRank = 1 | 2 | 3;
+export type QualityEvidenceStatus = "benchmark-informed" | "heuristic" | "unverified";
+
+export interface TaskQualityEvidence {
+  status: QualityEvidenceStatus;
+  sourceUrls: string[];
+  note: string;
+}
 
 export type ModelAvailability = "active" | "preview" | "deprecated";
 export type PricingVerification = "verified" | "unverified";
@@ -88,6 +95,8 @@ export interface ModelSpec {
   checkedDate: string;
   /** All catalog prices use `currency` and `priceUnit`; an unknown value is null. */
   qualityTiers: Record<TaskType, QualityTierRank>;
+  /** Evidence is task-specific. A tier remains a qualitative estimate, not a guarantee. */
+  qualityEvidence: Record<TaskType, TaskQualityEvidence>;
   tierRationale: string;
   tierSourceUrl: string;
 }
@@ -126,6 +135,7 @@ export interface LeverStep {
   label: string;
   description: string;
   monthlySavings: number;
+  monthlyCostIncrease?: number;
   costAfterStep: number;
   applied: boolean;
   skippedReason?: string;
@@ -138,6 +148,8 @@ export interface ModelComparisonOption {
   savingsVsCurrent: number;
   savingsPercent: number;
   qualityRank: QualityTierRank;
+  /** Optional for compatibility with reports saved before quality evidence was added. */
+  qualityEvidence?: TaskQualityEvidence;
   qualityLabel: string;
   meetsRequirement: boolean;
   tradeoff: string;
@@ -156,11 +168,14 @@ export interface LineOptimizationResult {
   repeatedPrefixShare: number;
   batchEligibleShare: number;
   currentModel: ModelSpec;
-  recommendedModel: ModelSpec;
+  recommendedModel: ModelSpec | null;
+  currentModelMeetsRequirement: boolean;
+  qualityStatus: "current-meets-floor" | "upgrade-required" | "no-qualifying-alternative";
   routingSmallModel: ModelSpec | null;
   routingEasyShare: number;
   routingRationale: string;
   currentMonthlyCost: number;
+  monthlyCostIncrease: number;
   /** Optimized monthly cost at list price (downgrade + routing + caching + batch) */
   optimizedListMonthlyCost: number;
   /** Additional discount from Meterline 20% committed capacity */
@@ -190,6 +205,7 @@ export interface OptimizationReport {
   totalRequestsPerMonth: number;
   totalMonthlyTokens: number;
   currentMonthlyCost: number;
+  monthlyCostIncrease: number;
   optimizedListMonthlyCost: number;
   meterlineDiscountMonthly: number;
   optimizedWithMeterlineMonthlyCost: number;

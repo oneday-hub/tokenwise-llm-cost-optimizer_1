@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
-import { getModelById } from "@/lib/pricing";
 import { INTAKE_SYSTEM_PROMPT } from "@/lib/prompts";
 import {
   enforceRateLimit,
@@ -153,29 +152,9 @@ export async function POST(request: Request) {
       );
     }
 
-    // Ensure every returned modelId exists in our catalog and aligns with provider
-    const sanitizedLines = validated.data.lines.map((line) => {
-      const matched = getModelById(line.modelId);
-      if (matched && matched.provider === line.provider) {
-        return { ...line, id: makeId("ai") };
-      }
-      const fallback = getModelById(line.modelId);
-      if (fallback) {
-        return {
-          ...line,
-          id: makeId("ai"),
-          provider: fallback.provider,
-          inferredFields: Array.from(new Set([...line.inferredFields, "provider" as const])),
-        };
-      }
-      return {
-        ...line,
-        id: makeId("ai"),
-        provider: "openai" as const,
-        modelId: "gpt-4o",
-        inferredFields: Array.from(new Set([...line.inferredFields, "provider" as const, "modelId" as const])),
-      };
-    });
+    // intakeOutputSchema already rejects unknown IDs and provider/model mismatches.
+    // Do not repair invalid model choices by silently substituting another model.
+    const sanitizedLines = validated.data.lines.map((line) => ({ ...line, id: makeId("ai") }));
 
     return NextResponse.json({
       ok: true,

@@ -59,8 +59,11 @@ export function ReportView({
   const displayedPct = includeMeterline
     ? report.savingsPercentWithMeterline
     : report.savingsPercentList;
+  const displayedCostIncrease = Math.max(0, displayedOptimized - report.currentMonthlyCost);
 
-  const isMinimal = report.savingsBand === "minimal";
+  const hasQualityFloorMismatch = report.lines.some((line) => line.currentModelMeetsRequirement === false);
+  const isMinimal =
+    report.savingsBand === "minimal" && displayedCostIncrease <= 0.01 && !hasQualityFloorMismatch;
   const isHigh = report.savingsBand === "high";
 
   return (
@@ -106,7 +109,15 @@ export function ReportView({
       <div className="rounded-2xl border border-slate-800/10 bg-slate-900 p-6 text-white shadow-xl sm:p-8">
         <div className="flex flex-col gap-4 border-b border-slate-800 pb-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            {isMinimal ? (
+            {displayedCostIncrease > 0.01 ? (
+              <Badge className="bg-rose-500/20 text-rose-200 border-rose-400/30">
+                Quality floor adds {formatCurrency(displayedCostIncrease)}/mo
+              </Badge>
+            ) : hasQualityFloorMismatch ? (
+              <Badge className="bg-amber-500/20 text-amber-200 border-amber-400/30">
+                Review task quality requirements
+              </Badge>
+            ) : isMinimal ? (
               <Badge className="bg-indigo-500/20 text-indigo-200 border-indigo-400/30">
                 Honest verdict · Already efficient
               </Badge>
@@ -117,7 +128,9 @@ export function ReportView({
               </Badge>
             )}
             <p className="mt-2 text-sm text-slate-300 max-w-xl">
-              {isMinimal
+              {hasQualityFloorMismatch
+                ? "At least one current model falls below its selected task quality floor. Review the line recommendations; tier placement is an estimate and does not establish equivalent quality."
+                : isMinimal
                 ? "Good news: your current setup is already well-optimized. We don't invent savings—most teams lose money on frontier-for-everything defaults, and you aren't."
                 : "Calculated deterministically with strict waterfall ordering so no dollar is ever double-counted."}
             </p>
@@ -149,10 +162,14 @@ export function ReportView({
           </div>
 
           <div>
-            <div className="text-xs font-medium uppercase tracking-wider text-emerald-300">
-              {includeMeterline ? "Optimised + Meterline / mo" : "Optimised monthly spend"}
+            <div className={`text-xs font-medium uppercase tracking-wider ${displayedCostIncrease > 0.01 ? "text-rose-300" : "text-emerald-300"}`}>
+              {displayedCostIncrease > 0.01
+                ? "Quality-compliant cost estimate"
+                : includeMeterline
+                  ? "Optimised + Meterline / mo"
+                  : "Optimised monthly spend"}
             </div>
-            <div className="mt-1.5 font-mono text-3xl font-bold tracking-tight text-emerald-400 tabular-nums sm:text-4xl">
+            <div className={`mt-1.5 font-mono text-3xl font-bold tracking-tight tabular-nums sm:text-4xl ${displayedCostIncrease > 0.01 ? "text-rose-300" : "text-emerald-400"}`}>
               {formatCurrency(displayedOptimized)}
             </div>
             <div className="mt-1 text-xs text-slate-400 font-mono tabular-nums">
@@ -162,15 +179,17 @@ export function ReportView({
             </div>
           </div>
 
-          <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/25 p-4 sm:p-5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-              Annual savings
+          <div className={`rounded-xl border p-4 sm:p-5 ${displayedCostIncrease > 0.01 ? "bg-rose-500/15 border-rose-400/25" : "bg-emerald-500/15 border-emerald-400/25"}`}>
+            <div className={`text-xs font-semibold uppercase tracking-wider ${displayedCostIncrease > 0.01 ? "text-rose-200" : "text-emerald-300"}`}>
+              {displayedCostIncrease > 0.01 ? "Annual quality upgrade cost" : "Annual savings"}
             </div>
             <div className="mt-1 font-mono text-3xl font-extrabold tracking-tight text-white tabular-nums sm:text-4xl">
-              {formatCurrency(displayedAnnualSavings)}
+              {formatCurrency(displayedCostIncrease > 0.01 ? displayedCostIncrease * 12 : displayedAnnualSavings)}
             </div>
-            <div className="mt-1 text-xs text-emerald-200 font-mono tabular-nums">
-              {formatCurrency(displayedMonthlySavings)} saved / month
+            <div className={`mt-1 text-xs font-mono tabular-nums ${displayedCostIncrease > 0.01 ? "text-rose-200" : "text-emerald-200"}`}>
+              {displayedCostIncrease > 0.01
+                ? `${formatCurrency(displayedCostIncrease)} added / month`
+                : `${formatCurrency(displayedMonthlySavings)} saved / month`}
             </div>
           </div>
         </div>
@@ -280,7 +299,12 @@ export function ReportView({
           Line-by-line optimization plan
         </h2>
 
-        {report.lines.map((line) => (
+        {report.lines.map((line) => {
+          const optimizedLineCost = includeMeterline
+            ? line.optimizedWithMeterlineMonthlyCost
+            : line.optimizedListMonthlyCost;
+          const lineCostIncrease = Math.max(0, optimizedLineCost - line.currentMonthlyCost);
+          return (
           <Card key={line.lineId} className="overflow-hidden">
             <div className="border-b border-border bg-slate-50/70 p-4 sm:px-6 sm:py-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -306,20 +330,16 @@ export function ReportView({
                     <div className="text-[10px] uppercase tracking-wider text-slate-500">
                       Current
                     </div>
-                    <div className="text-sm font-semibold text-slate-600 line-through decoration-slate-300">
+                    <div className={`text-sm font-semibold text-slate-600 ${optimizedLineCost < line.currentMonthlyCost - 0.01 ? "line-through decoration-slate-300" : ""}`}>
                       {formatCurrency(line.currentMonthlyCost)}/mo
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-emerald-700">
-                      Optimised
+                    <div className={`text-[10px] uppercase tracking-wider ${lineCostIncrease > 0.01 ? "text-rose-700" : "text-emerald-700"}`}>
+                      {lineCostIncrease > 0.01 ? "Quality-compliant estimate" : "Optimised"}
                     </div>
-                    <div className="text-base font-bold text-emerald-700">
-                      {formatCurrency(
-                        includeMeterline
-                          ? line.optimizedWithMeterlineMonthlyCost
-                          : line.optimizedListMonthlyCost
-                      )}
+                    <div className={`text-base font-bold ${lineCostIncrease > 0.01 ? "text-rose-700" : "text-emerald-700"}`}>
+                      {formatCurrency(optimizedLineCost)}
                       /mo
                     </div>
                   </div>
@@ -339,7 +359,9 @@ export function ReportView({
                   <div
                     key={step.key}
                     className={`rounded-lg border p-3 ${
-                      step.applied
+                      (step.monthlyCostIncrease ?? 0) > 0.01
+                        ? "border-amber-200 bg-amber-50/60"
+                        : step.applied
                         ? step.key === "committed"
                           ? "border-slate-300 bg-slate-50"
                           : "border-emerald-200 bg-emerald-50/40"
@@ -349,10 +371,18 @@ export function ReportView({
                     <div className="text-[11px] font-semibold text-slate-700">{step.label}</div>
                     <div
                       className={`mt-1 font-mono text-base font-bold tabular-nums ${
-                        step.applied ? "text-emerald-700" : "text-slate-400"
+                        (step.monthlyCostIncrease ?? 0) > 0.01
+                          ? "text-amber-800"
+                          : step.applied
+                            ? "text-emerald-700"
+                            : "text-slate-400"
                       }`}
                     >
-                      {step.applied ? `-${formatCurrency(step.monthlySavings)}` : "$0"}
+                      {(step.monthlyCostIncrease ?? 0) > 0.01
+                        ? `+${formatCurrency(step.monthlyCostIncrease ?? 0)}`
+                        : step.applied && step.monthlySavings > 0.01
+                          ? `-${formatCurrency(step.monthlySavings)}`
+                          : "$0"}
                     </div>
                     <p className="mt-1 text-[11px] text-slate-600 leading-snug">
                       {step.applied ? step.description : step.skippedReason}
@@ -370,13 +400,14 @@ export function ReportView({
               {/* Top 3 model options comparison */}
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Top 3 eligible models for this line (base list pricing)
+                  Top 3 eligible models for this line meeting the modeled quality floor (base list pricing)
                 </h4>
                 <ModelComparisonTable options={line.topThreeOptions} />
               </div>
             </CardContent>
           </Card>
-        ))}
+          );
+        })}
       </div>
 
       {/* Post-results Lead Capture (only shown on live /results, not public /report/[id]) */}

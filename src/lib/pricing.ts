@@ -1,4 +1,10 @@
-import { ModelSpec, ProviderId, QualityTierRank, TaskType } from "@/types/optimizer";
+import {
+  ModelSpec,
+  ProviderId,
+  QualityTierRank,
+  TaskQualityEvidence,
+  TaskType,
+} from "@/types/optimizer";
 
 export const PRICING_CHECKED_DATE = "2026-12-20";
 
@@ -60,7 +66,7 @@ export const TASK_TYPE_META: Record<
     description: "Tagging, sentiment, JSON entity extraction, routing labels",
     defaultRoutingShare: 0.75,
     routingRationale:
-      "75% of classification/extraction inputs follow clear patterns suitable for a fast small model; the remaining 25% of ambiguous edge cases escalate to the primary model.",
+      "The 75% easy-request split is an assumption. A small target is considered only when its task-specific modeled tier clears the selected floor; evaluate on your own examples before production routing.",
   },
   summarisation: {
     label: "Summarisation",
@@ -68,7 +74,7 @@ export const TASK_TYPE_META: Record<
     description: "Condensing tickets, transcripts, articles, or nightly digests",
     defaultRoutingShare: 0.6,
     routingRationale:
-      "60% of routine short-to-medium documents summarize cleanly on small models; 40% (dense, multi-party, or nuance-heavy docs) stay on the stronger model.",
+      "The 60% easy-request split is an assumption. Any small target must clear the selected summarisation tier; evaluate summary faithfulness on your own documents before production routing.",
   },
   chat: {
     label: "Chat / Support Assistant",
@@ -76,7 +82,7 @@ export const TASK_TYPE_META: Record<
     description: "Customer support bots, conversational copilots, Q&A flows",
     defaultRoutingShare: 0.55,
     routingRationale:
-      "55% of support turns are FAQs, greetings, or status lookups handled safely by a small model; 45% require multi-turn nuance or policy judgment.",
+      "The 55% easy-request split is an assumption. Any routing target must clear the selected chat tier; evaluate policy adherence and escalation behavior before production routing.",
   },
   rag: {
     label: "RAG / Document Q&A",
@@ -84,7 +90,7 @@ export const TASK_TYPE_META: Record<
     description: "Grounded answers over retrieved knowledge base chunks",
     defaultRoutingShare: 0.45,
     routingRationale:
-      "45% of RAG queries map directly to a single retrieved chunk; 55% require cross-chunk synthesis or citation discipline on a stronger model.",
+      "The 45% easy-request split is an assumption. Any routing target must clear the selected RAG tier; evaluate groundedness and citation behavior before production routing.",
   },
   code: {
     label: "Code Generation & Review",
@@ -92,7 +98,7 @@ export const TASK_TYPE_META: Record<
     description: "PR reviews, refactoring, unit tests, SQL/script generation",
     defaultRoutingShare: 0.3,
     routingRationale:
-      "Only 30% of coding requests (boilerplate, docstrings, simple transforms) fit small models reliably; 70% stay on the stronger model to avoid subtle bugs.",
+      "The 30% easy-request split is an assumption. Any routing target must clear the selected code tier; evaluate patch correctness and regression rates before production routing.",
   },
   agentic: {
     label: "Agentic / Multi-step",
@@ -100,7 +106,7 @@ export const TASK_TYPE_META: Record<
     description: "Tool calling loops, planning workflows, autonomous execution",
     defaultRoutingShare: 0.2,
     routingRationale:
-      "Only 20% of agentic turns (simple tool formatting or retries) can drop to a small model; 80% stay on the primary model to prevent compounding tool errors.",
+      "The 20% easy-request split is an assumption. Any routing target must clear the selected agentic tier; evaluate tool selection and multi-step completion before production routing.",
   },
 };
 
@@ -111,19 +117,19 @@ export const QUALITY_REQ_META: Record<
   frontier: {
     label: "Must stay frontier",
     shortLabel: "Frontier",
-    description: "Zero compromise on reasoning or brand-critical quality (Tier 3 only)",
+    description: "Require a Tier 3 modeled placement; validate it on your workload before rollout.",
     minRank: 3,
   },
   balanced: {
     label: "Good enough is fine",
     shortLabel: "Balanced",
-    description: "Production mid-tier quality that holds up on real evals (Tier 2+)",
+    description: "Require a Tier 2 or higher modeled placement; the rank is not a quality guarantee.",
     minRank: 2,
   },
   cheapest: {
     label: "Cheapest that works",
     shortLabel: "Cheapest",
-    description: "Maximize savings using fast small models where viable (Tier 1+)",
+    description: "Choose the lowest-cost catalog model with a Tier 1 or higher modeled placement.",
     minRank: 1,
   },
 };
@@ -1170,19 +1176,83 @@ function isModelSpec(value: Partial<ModelSpec>): value is ModelSpec {
     typeof value.pricingUrl === "string" &&
     /^\d{4}-\d{2}-\d{2}$/.test(value.checkedDate ?? "") &&
     Boolean(value.qualityTiers) &&
+    isTaskQualityEvidenceMap(value.qualityEvidence) &&
     typeof value.tierRationale === "string" &&
     typeof value.tierSourceUrl === "string"
   );
 }
 
+function isTaskQualityEvidenceMap(value: unknown): value is Record<TaskType, TaskQualityEvidence> {
+  if (typeof value !== "object" || value === null) return false;
+  const evidence = value as Partial<Record<TaskType, unknown>>;
+  return (Object.keys(TASK_TYPE_META) as TaskType[]).every((taskType) => {
+    const item = evidence[taskType];
+    if (typeof item !== "object" || item === null) return false;
+    const record = item as Partial<TaskQualityEvidence>;
+    return (
+      (record.status === "benchmark-informed" || record.status === "heuristic" || record.status === "unverified") &&
+      Array.isArray(record.sourceUrls) &&
+      record.sourceUrls.every((url) => typeof url === "string") &&
+      typeof record.note === "string"
+    );
+  });
+}
+
+const QUALITY_EVIDENCE_SOURCES: Partial<Record<string, string>> = {
+  "gpt-6.3-astra": "https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5-1",
+  "gpt-6.2-sol": "https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5-1",
+  "claude-opus-5-5": "https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5-1",
+  "claude-sonnet-5-5": "https://labs.scale.com/leaderboard/swe_bench_pro_public_v2?tab=full",
+  "claude-haiku-5-5": "https://labs.scale.com/leaderboard/swe_bench_pro_public_v2?tab=full",
+  "gemini-3.8-flash": "https://labs.scale.com/leaderboard/swe_bench_pro_public_v2?tab=full",
+};
+
+function buildQualityEvidence(modelId: string, unverified: boolean): Record<TaskType, TaskQualityEvidence> {
+  const defaultEvidence: TaskQualityEvidence = unverified
+    ? {
+        status: "unverified",
+        sourceUrls: [],
+        note: "This model's task quality placement is unverified; it cannot satisfy an automatic quality recommendation.",
+      }
+    : {
+        status: "heuristic",
+        sourceUrls: [],
+        note: "Heuristic task placement; no directly comparable public benchmark result is recorded for this model and task.",
+      };
+  const codeSource = QUALITY_EVIDENCE_SOURCES[modelId];
+  const codeEvidence: TaskQualityEvidence = codeSource
+    ? {
+        status: "benchmark-informed",
+        sourceUrls: [codeSource],
+        note: "Public software-engineering benchmark coverage exists. The ordinal tier is still a qualitative mapping, not a score or an equivalence claim.",
+      }
+    : defaultEvidence;
+
+  return {
+    chat: defaultEvidence,
+    classification: defaultEvidence,
+    summarisation: defaultEvidence,
+    code: codeEvidence,
+    rag: defaultEvidence,
+    agentic: defaultEvidence,
+  };
+}
+
 export const MODEL_CATALOG: ModelSpec[] = MODEL_CATALOG_SEED.map((model) => {
   const providerDefaults = PROVIDER_PRICING_DEFAULTS[model.provider];
   const modelOverrides = MODEL_PRICING_OVERRIDES[model.id] ?? {};
+  const qualityPlacementUnverified =
+    modelOverrides.availability === "deprecated" || modelOverrides.recommendationStatus === "review-required";
   const candidate = {
     ...model,
     ...providerDefaults,
     ...modelOverrides,
     providerModelId: modelOverrides.providerModelId ?? model.id,
+    qualityEvidence: buildQualityEvidence(model.id, qualityPlacementUnverified),
+    tierRationale: qualityPlacementUnverified
+      ? "Unverified task-quality placement; excluded from automatic quality recommendations."
+      : "Ordinal task-quality placement is a heuristic unless its task-specific evidence is marked benchmark-informed.",
+    tierSourceUrl: QUALITY_EVIDENCE_SOURCES[model.id] ?? "",
     checkedDate: PRICING_CHECKED_DATE,
   };
   if (!isModelSpec(candidate)) {
@@ -1205,9 +1275,9 @@ export function getModelsByProvider(provider: ProviderId): ModelSpec[] {
   );
 }
 
-export function getDefaultModelForProvider(provider: ProviderId): ModelSpec {
+export function getDefaultModelForProvider(provider: ProviderId): ModelSpec | null {
   const models = getModelsByProvider(provider);
-  return models[0] ?? MODEL_CATALOG[0];
+  return models[0] ?? null;
 }
 
 export const ALL_PROVIDER_IDS: ProviderId[] = [

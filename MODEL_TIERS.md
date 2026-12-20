@@ -1,48 +1,63 @@
 # Model Quality Tiers
 
-TokenWise maps every model in `src/lib/pricing.ts` to an integer quality rank per task type:
+TokenWise stores an ordinal, task-specific quality placement for each model. These tiers are selection heuristics; they are not benchmark scores, guarantees, or claims that two models have equivalent quality.
 
-- **Tier 3 — Frontier:** Highest reliability for nuanced reasoning, brand-critical tone, complex code, or multi-step tool use. Eligible when user picks *"Must stay frontier"*.
-- **Tier 2 — Production Mid:** Strong enough for most production SaaS workflows after running a quick eval set. Eligible for *"Good enough is fine"* and *"Cheapest that works"*.
-- **Tier 1 — Fast Utility:** Best reserved for short classifications, extraction, simple summaries, or high-volume routed easy requests. Eligible for *"Cheapest that works"* and smart-routing easy splits.
+## How to read the tiers
 
-## Tier Matrix by Task Type
+- **Tier 3 — Frontier placement:** the highest modeled placement for that task in this catalogue.
+- **Tier 2 — Balanced placement:** a middle modeled placement for that task.
+- **Tier 1 — Utility placement:** the lowest modeled placement for that task.
 
-| Model | Provider | Chat | Classif. | Summar. | Code | RAG/Q&A | Agentic | Primary Source |
+The quality choices map to a minimum placement: **Must stay frontier** requires Tier 3; **Good enough is fine** requires Tier 2 or higher; **Cheapest that works** requires Tier 1 or higher. The optimizer applies this floor independently for chat, classification, summarisation, code, RAG, and agentic workloads. A model can qualify for one task and fail another.
+
+The rank mapping remains qualitative even where a public benchmark exists. A benchmark-informed label means a relevant public result is available; it does not mean the rank was calculated from the benchmark or that the model will match another model on a user's prompts.
+
+## Task-specific placement matrix
+
+| Model | Provider | Chat | Classif. | Summar. | Code | RAG/Q&A | Agentic | Code evidence |
 | --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | --- |
-| GPT-6.3 Astra | OpenAI | 3 | 3 | 3 | 3 | 3 | 3 | https://openai.com/api/pricing/ |
-| GPT-6.2 Sol | OpenAI | 3 | 3 | 3 | 2 | 3 | 2 | https://openai.com/api/pricing/ |
-| GPT-6 Luna | OpenAI | 1 | 2 | 2 | 1 | 1 | 1 | https://openai.com/api/pricing/ |
-| GPT-4o (Legacy) | OpenAI | 2 | 3 | 2 | 2 | 2 | 2 | https://openai.com/api/pricing/ |
-| GPT-4.1 (Legacy) | OpenAI | 2 | 3 | 2 | 2 | 2 | 2 | https://openai.com/api/pricing/ |
-| GPT-5 Mini (Legacy) | OpenAI | 2 | 2 | 2 | 2 | 2 | 1 | https://openai.com/api/pricing/ |
-| Claude Opus 5.5 | Anthropic | 3 | 3 | 3 | 3 | 3 | 3 | https://www.anthropic.com/pricing |
-| Claude Sonnet 5.5 | Anthropic | 3 | 3 | 3 | 3 | 3 | 3 | https://www.anthropic.com/pricing |
-| Claude Haiku 5.5 | Anthropic | 2 | 2 | 2 | 1 | 2 | 1 | https://www.anthropic.com/pricing |
-| Gemini 3.1 Pro | Google | 3 | 3 | 3 | 3 | 3 | 3 | https://ai.google.dev/gemini-api/docs/pricing |
-| Gemini 3.8 Flash | Google | 2 | 3 | 3 | 2 | 3 | 2 | https://ai.google.dev/gemini-api/docs/pricing |
-| Gemini 2.5 Flash-Lite | Google | 1 | 2 | 2 | 1 | 1 | 1 | https://ai.google.dev/gemini-api/docs/pricing |
-| Mistral Large 4 | Mistral | 3 | 3 | 3 | 2 | 2 | 2 | https://mistral.ai/pricing |
-| Mistral Small 4 | Mistral | 2 | 2 | 2 | 1 | 2 | 1 | https://mistral.ai/pricing |
-| Ministral 3 (3B) | Mistral | 1 | 1 | 1 | 1 | 1 | 1 | https://mistral.ai/pricing |
-| DeepSeek V4 Pro (Peak) | DeepSeek | 3 | 3 | 3 | 3 | 2 | 2 | https://api-docs.deepseek.com/quick_start/pricing |
-| DeepSeek V4.1 Flash (Peak) | DeepSeek | 2 | 2 | 2 | 2 | 2 | 1 | https://api-docs.deepseek.com/quick_start/pricing |
-| DeepSeek V4.1 Flash (Off-Peak) | DeepSeek | 1 | 2 | 2 | 1 | 1 | 1 | https://api-docs.deepseek.com/quick_start/pricing |
-The former Groq Llama entries are retained in the pricing catalogue only as unavailable historical identifiers. Groq lists shutdown on Aug 16, 2026 for `llama-3.1-8b-instant` and `llama-3.3-70b-versatile`; those entries have no verified current prices and are excluded from model selection and optimizer candidates.
+| GPT-6.3 Astra | OpenAI | 3 | 3 | 3 | 3 | 3 | 3 | Benchmark-informed |
+| GPT-6.2 Sol | OpenAI | 3 | 3 | 3 | 2 | 3 | 2 | Benchmark-informed |
+| GPT-6 Luna | OpenAI | 1 | 2 | 2 | 1 | 1 | 1 | Heuristic |
+| GPT-4o (Legacy) | OpenAI | 2 | 3 | 2 | 2 | 2 | 2 | Heuristic |
+| GPT-4.1 (Legacy) | OpenAI | 2 | 3 | 2 | 2 | 2 | 2 | Heuristic |
+| GPT-5 Mini (Legacy) | OpenAI | 2 | 2 | 2 | 2 | 2 | 1 | Heuristic; unavailable for new estimates |
+| Claude Opus 5.5 | Anthropic | 3 | 3 | 3 | 3 | 3 | 3 | Benchmark-informed |
+| Claude Sonnet 5.5 | Anthropic | 3 | 3 | 3 | 3 | 3 | 3 | Benchmark-informed |
+| Claude Haiku 5.5 | Anthropic | 2 | 2 | 2 | 1 | 2 | 1 | Benchmark-informed |
+| Gemini 3.1 Pro | Google | 3 | 3 | 3 | 3 | 3 | 3 | Heuristic |
+| Gemini 3.8 Flash | Google | 2 | 3 | 3 | 2 | 3 | 2 | Benchmark-informed |
+| Gemini 2.5 Flash-Lite | Google | 1 | 2 | 2 | 1 | 1 | 1 | Heuristic |
+| Mistral Large 4 | Mistral | 3 | 3 | 3 | 2 | 2 | 2 | Heuristic |
+| Mistral Small 4 | Mistral | 2 | 2 | 2 | 1 | 2 | 1 | Heuristic |
+| Ministral 3 (3B) | Mistral | 1 | 1 | 1 | 1 | 1 | 1 | Heuristic |
+| DeepSeek V4 Pro (Peak) | DeepSeek | 3 | 3 | 3 | 3 | 2 | 2 | Heuristic |
+| DeepSeek V4.1 Flash (Peak) | DeepSeek | 2 | 2 | 2 | 2 | 2 | 1 | Heuristic |
+| DeepSeek V4.1 Flash (Off-Peak) | DeepSeek | 1 | 2 | 2 | 1 | 1 | 1 | Heuristic |
 
-## Groq pricing candidates awaiting task-quality review
+Groq GPT-OSS 120B, GPT-OSS 20B, and Qwen 3.8 27B retain unverified quality placements and are excluded from automatic recommendations pending task-specific evaluation. Retired Groq Llama IDs are also unavailable and unverified.
 
-These candidates have verified current prices and provider IDs, but remain withheld from automatic recommendations until their task-specific quality evidence is reviewed. Pricing and availability do not establish equivalent quality.
+## Evidence and limits
 
-| Model | Status | Internal ID | Provider API ID | Official model source |
-| --- | --- | --- | --- | --- |
-| GPT-OSS 120B | Active; recommendation review required | `groq-gpt-oss-120b` | `openai/gpt-oss-120b` | https://console.groq.com/docs/model/openai/gpt-oss-120b |
-| GPT-OSS 20B | Active; recommendation review required | `groq-gpt-oss-20b` | `openai/gpt-oss-20b` | https://console.groq.com/docs/model/openai/gpt-oss-20b |
-| Qwen 3.8 27B | Preview; recommendation review required | `groq-qwen-3.8-27b` | `qwen/qwen3.8-27b` | https://console.groq.com/docs/model/qwen/qwen3.8-27b |
+The GPT-6.3 Astra, GPT-6.2 Sol, and Claude Opus 5.5 code placements are informed by the Artificial Analysis Intelligence Index v5.1, which includes separate coding evaluations as part of a broader composite. Claude Sonnet 5.5, Claude Haiku 5.5, and Gemini 3.8 Flash have coding-task results on Scale's SWE-Bench Pro V2 leaderboard. Harness, reasoning effort, and evaluation setup differ, so these results are not direct head-to-head equivalence tests. The implementation links the relevant source on each benchmark-informed code placement.
 
-## Where Judgment Was Required
+For other model/task pairs, comparable public results were not recorded in the catalogue review. Those placements are explicitly marked **heuristic**. Provider positioning and price are not used as proof of quality. Public benchmark coverage is incomplete for support chat, classification, summarisation, grounded RAG, and general agentic workflows.
 
-1. **Legacy models (GPT-4o, GPT-4.1) placed at Tier 2 for Chat/Code/Agentic:** While GPT-4o and GPT-4.1 were frontier when launched, current generation flagships and top mid-tiers outperform them at equal or lower prices. Keeping them at Tier 2 avoids telling users to stay on expensive legacy endpoints when newer models beat them on both cost and quality.
-2. **Claude Sonnet 5.5 placed at Tier 3 across all tasks:** Provider positioning and common developer practice place Sonnet alongside Opus for day-to-day production frontier tasks at half the price, making it the primary defensible right-sizing recommendation from Opus.
-3. **DeepSeek V4.1 Flash Off-Peak downgraded to Tier 1 for latency-sensitive Chat/Code:** Same underlying weights as Peak Flash, but because off-peak scheduling introduces queuing/time-window constraints, we conservatively mark it Tier 1 for interactive tasks and Tier 2 for async classification/summarisation.
-4. **Smart routing splits by task type:** Assumed easy-request splits (75% classification, 60% summarisation, 55% chat, 45% RAG, 30% code, 20% agentic) reflect conservative production engineering priors—low for compounding multi-step agents, high for repetitive labeling—and are shown transparently on every waterfall card.
+Sources:
+
+- [Artificial Analysis Intelligence Index v5.1 and methodology](https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5-1)
+- [Scale Labs SWE-Bench Pro V2 leaderboard](https://labs.scale.com/leaderboard/swe_bench_pro_public_v2?tab=full)
+- [SWE-bench official benchmark and leaderboard](https://www.swebench.com/)
+- [OpenAI GPT-6.3 Astra model description](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+
+## Routing assumptions
+
+The model engine filters routing candidates by the same task-specific minimum tier used for the main recommendation. If no small model clears that floor, routing is omitted. The default easy-request shares (classification 75%, summarisation 60%, chat 55%, RAG 45%, code 30%, agentic 20%) are scenario assumptions, not measured customer data. They are not production routing instructions. Evaluate a representative prompt set, safety requirements, latency, and escalation policy before using a real router.
+
+## Recommendation policy
+
+- Unknown model IDs and provider/model mismatches fail validation and calculation.
+- A model below the selected task floor cannot be retained as a qualifying recommendation.
+- If the current model is below the floor, the optimizer chooses the lowest-cost eligible catalogue model, even if it costs more, or reports **No qualifying alternative found.**
+- If no alternative is eligible, the report preserves baseline cost and does not apply model, routing, cache, or batch savings.
+- Benchmark-informed and heuristic placements both require validation on the user's workload. No tier implies equivalent quality.

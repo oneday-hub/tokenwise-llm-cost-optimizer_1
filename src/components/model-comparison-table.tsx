@@ -1,3 +1,4 @@
+import * as React from "react";
 import { ExternalLink, CheckCircle2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ModelComparisonOption } from "@/types/optimizer";
@@ -9,13 +10,30 @@ interface ModelComparisonTableProps {
 }
 
 export function ModelComparisonTable({ options }: ModelComparisonTableProps) {
+  if (options.length === 0) {
+    return (
+      <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <p className="font-semibold">No qualifying alternative found.</p>
+        <p className="mt-1 text-xs leading-relaxed">
+          The current model does not meet the modeled task quality floor, and no eligible catalog model clears it.
+          TokenWise keeps the current cost and does not apply model, routing, caching, or batch savings.
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className="space-y-2">
+      <p className="text-xs leading-relaxed text-slate-500">
+        Quality tiers are task-specific estimates. Public benchmark evidence informs only some placements; test candidate models on representative examples before rollout.
+      </p>
+      <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full min-w-[600px] border-collapse text-left text-sm">
         <thead>
           <tr className="border-b border-border bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
             <th className="px-4 py-2.5">Top model options</th>
             <th className="px-4 py-2.5">Quality tier</th>
+            <th className="px-4 py-2.5">Evidence</th>
             <th className="px-4 py-2.5 text-right">Base list / mo</th>
             <th className="px-4 py-2.5 text-right">vs current</th>
             <th className="px-4 py-2.5">Trade-off & notes</th>
@@ -73,6 +91,20 @@ export function ModelComparisonTable({ options }: ModelComparisonTableProps) {
                   {opt.qualityLabel}
                 </Badge>
               </td>
+              <td className="px-4 py-3 align-top text-xs text-slate-600">
+                <span>{opt.qualityEvidence?.status === "benchmark-informed" ? "Benchmark-informed" : "Heuristic"}</span>
+                {opt.qualityEvidence?.sourceUrls.map((sourceUrl) => (
+                  <a
+                    key={sourceUrl}
+                    href={sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 block text-indigo-600 hover:underline"
+                  >
+                    benchmark source
+                  </a>
+                ))}
+              </td>
               <td className="px-4 py-3 text-right align-top font-mono font-semibold text-foreground tabular-nums">
                 {formatCurrency(opt.estimatedMonthlyCost)}
               </td>
@@ -96,6 +128,7 @@ export function ModelComparisonTable({ options }: ModelComparisonTableProps) {
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

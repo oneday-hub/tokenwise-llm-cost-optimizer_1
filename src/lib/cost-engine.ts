@@ -19,6 +19,13 @@ import {
 
 export const METERLINE_DISCOUNT_RATE = 0.2; // Flat 20% committed-use discount
 
+export class OptimizationInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OptimizationInputError";
+  }
+}
+
 export interface TokenCostBreakdown {
   inputCost: number;
   outputCost: number;
@@ -227,37 +234,53 @@ export function selectCheapestEligibleModel(
   minRank: QualityTierRank,
   requestsPerMonth: number,
   avgInputTokens: number,
-  avgOutputTokens: number
-): ModelSpec {
-  const currentModels = getOptimizableModels();
-  const eligible = currentModels.filter((m) => m.qualityTiers[taskType] >= minRank);
-  const pool = eligible.length > 0 ? eligible : currentModels;
-
-  return [...pool].sort((a, b) => {
+  avgOutputTokens: number,
+  candidates: readonly ModelSpec[] = getOptimizableModels()
+): ModelSpec | null {
+  const eligible = candidates.filter((model) => isQualityEligible(model, taskType, minRank));
+  return [...eligible].sort((a, b) => {
     const costA = computeBaseMonthlyCost(a, requestsPerMonth, avgInputTokens, avgOutputTokens).total;
     const costB = computeBaseMonthlyCost(b, requestsPerMonth, avgInputTokens, avgOutputTokens).total;
     if (costA !== costB) return costA - costB;
     return b.qualityTiers[taskType] - a.qualityTiers[taskType];
-  })[0];
+  })[0] ?? null;
 }
 
 /**
- * Select the cheapest small/fast routing target (Tier 1 or smallest tier) for easy requests.
+ * Select a small routing target only when its task-specific placement clears the configured floor.
  */
-function selectRoutingSmallModel(
+export function selectRoutingSmallModel(
+  taskType: TaskType,
+  minRank: QualityTierRank,
   requestsPerMonth: number,
   avgInputTokens: number,
-  avgOutputTokens: number
-): ModelSpec {
-  return [...getOptimizableModels()].sort((a, b) => {
+  avgOutputTokens: number,
+  candidates: readonly ModelSpec[] = getOptimizableModels()
+): ModelSpec | null {
+  const eligible = candidates.filter(
+    (model) => model.sizeTier === "smallest" && isQualityEligible(model, taskType, minRank)
+  );
+  return [...eligible].sort((a, b) => {
     const costA = computeBaseMonthlyCost(a, requestsPerMonth, avgInputTokens, avgOutputTokens).total;
     const costB = computeBaseMonthlyCost(b, requestsPerMonth, avgInputTokens, avgOutputTokens).total;
     return costA - costB;
-  })[0];
+  })[0] ?? null;
 }
 
-function getOptimizableModels(): ModelSpec[] {
-  return MODEL_CATALOG.filter(
+function isQualityEligible(model: ModelSpec, taskType: TaskType, minRank: QualityTierRank): boolean {
+  return (
+    model.availability === "active" &&
+    model.pricingVerification === "verified" &&
+    model.recommendationStatus === "eligible" &&
+    model.inputPer1M !== null &&
+    model.outputPer1M !== null &&
+    model.qualityEvidence[taskType].status !== "unverified" &&
+    model.qualityTiers[taskType] >= minRank
+  );
+}
+
+function getOptimizableModels(catalog: readonly ModelSpec[] = MODEL_CATALOG): ModelSpec[] {
+  return catalog.filter(
     (model) =>
       model.availability === "active" &&
       model.pricingVerification === "verified" &&
@@ -270,31 +293,31 @@ function getOptimizableModels(): ModelSpec[] {
 function buildTradeoffNote(
   candidate: ModelSpec,
   current: ModelSpec,
-  recommended: ModelSpec,
+  recommended: ModelSpec | null,
   taskType: TaskType
 ): string {
   const rank = candidate.qualityTiers[taskType];
   const currentRank = current.qualityTiers[taskType];
+  const evidence = candidate.qualityEvidence[taskType];
+  const evidenceLabel = evidence.status === "benchmark-informed" ? "Benchmark-informed" : "Heuristic";
+  const evaluationCaveat = "Validate on representative production examples before rollout; this tier does not establish equivalent quality.";
 
   if (candidate.id === current.id) {
-    return "Your current baseline model; zero migration effort.";
+    return `Current baseline. ${evidenceLabel} task tier; ${evaluationCaveat}`;
   }
-  if (candidate.id === recommended.id && rank >= currentRank) {
-    return `Matches quality tier (${QUALITY_RANK_LABELS[rank]}) at substantially lower token cost.`;
+  if (candidate.id === recommended?.id) {
+    return `${evidenceLabel} ${QUALITY_RANK_LABELS[rank]} placement clears the modeled task floor. ${evaluationCaveat}`;
   }
   if (rank < currentRank) {
-    return `Drops from Tier ${currentRank} to Tier ${rank}; validate on a 50-example eval set before full rollout.`;
+    return `${evidenceLabel} placement is lower than the current model (Tier ${currentRank} to Tier ${rank}) but clears the selected floor. ${evaluationCaveat}`;
   }
   if (candidate.provider === "deepseek") {
-    return "Aggressive pricing; note peak/off-peak UTC windows and no batch API.";
+    return `${evidenceLabel} task placement. Note peak/off-peak UTC windows; validate quality and latency on your workload.`;
   }
   if (candidate.provider === "groq") {
-    return "Open-weight LPU inference with ultra-low latency; verify structured output accuracy on your prompts.";
+    return `${evidenceLabel} task placement. Validate structured output accuracy and latency on your prompts.`;
   }
-  if (candidate.cacheStatus === "supported" && candidate.batchStatus === "supported") {
-    return "Supports both prompt caching and 50% async batch pricing for additional compounding savings.";
-  }
-  return `${candidate.providerLabel} alternative meeting quality bar with clear unit economics.`;
+  return `${evidenceLabel} task placement clears the modeled floor. ${evaluationCaveat}`;
 }
 
 function roundMoney(value: number): number {
@@ -323,8 +346,19 @@ function clamp(val: number, min: number, max: number): number {
  * 5. Committed capacity (Meterline): Flat 20% off the remaining post-lever list-price spend.
  *    Reported separately from self-serve list-price savings so users can audit both numbers.
  */
-export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationResult {
-  const currentModel = getModelById(line.modelId) ?? MODEL_CATALOG[0];
+export function optimizeWorkloadLine(
+  line: WorkloadLineInput,
+  catalog: readonly ModelSpec[] = MODEL_CATALOG
+): LineOptimizationResult {
+  const currentModel = getModelById(line.modelId);
+  if (!currentModel) {
+    throw new OptimizationInputError(`Unknown model identifier: ${line.modelId}`);
+  }
+  if (currentModel.provider !== line.provider) {
+    throw new OptimizationInputError(
+      `${currentModel.name} belongs to ${currentModel.providerLabel}, not the selected provider.`
+    );
+  }
   const taskMeta = TASK_TYPE_META[line.taskType];
   const reqMeta = QUALITY_REQ_META[line.qualityRequirement];
 
@@ -343,43 +377,81 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     reqMeta.minRank,
     requests,
     inputTokens,
-    outputTokens
+    outputTokens,
+    getOptimizableModels(catalog)
   );
-  const cheapestEligibleCost = computeBaseMonthlyCost(
-    cheapestEligible,
-    requests,
-    inputTokens,
-    outputTokens
-  ).total;
-
-  const shouldDowngrade = cheapestEligibleCost < currentMonthlyCost - 0.01;
-  const recommendedModel = shouldDowngrade ? cheapestEligible : currentModel;
-  const postDowngradeCost = shouldDowngrade ? cheapestEligibleCost : currentMonthlyCost;
+  const currentModelMeetsRequirement = isQualityEligible(currentModel, line.taskType, reqMeta.minRank);
+  const cheapestEligibleCost = cheapestEligible
+    ? computeBaseMonthlyCost(cheapestEligible, requests, inputTokens, outputTokens).total
+    : null;
+  const recommendedModel =
+    cheapestEligible &&
+    (!currentModelMeetsRequirement ||
+      (cheapestEligibleCost !== null && cheapestEligibleCost < currentMonthlyCost - 0.01))
+      ? cheapestEligible
+      : currentModelMeetsRequirement
+        ? currentModel
+        : null;
+  const qualityStatus = !recommendedModel
+    ? "no-qualifying-alternative"
+    : currentModelMeetsRequirement
+      ? "current-meets-floor"
+      : "upgrade-required";
+  const recommendedCost = recommendedModel
+    ? computeBaseMonthlyCost(recommendedModel, requests, inputTokens, outputTokens).total
+    : currentMonthlyCost;
+  const shouldDowngrade =
+    recommendedModel !== null && recommendedCost < currentMonthlyCost - 0.01;
+  const qualityUpgradeCost =
+    recommendedModel !== null ? Math.max(0, recommendedCost - currentMonthlyCost) : 0;
+  const shouldSwitchModel = recommendedModel !== null && recommendedModel.id !== currentModel.id;
+  const postDowngradeCost = recommendedCost;
   const downgradeSavings = Math.max(0, currentMonthlyCost - postDowngradeCost);
 
   const waterfall: LeverStep[] = [
     {
       key: "downgrade",
       label: "Model right-sizing",
-      description: shouldDowngrade
-        ? `Switch from ${currentModel.name} to ${recommendedModel.name}`
-        : `Keep ${currentModel.name} (already cheapest meeting ${reqMeta.shortLabel} tier)`,
+      description: !recommendedModel
+        ? `No qualifying alternative found; ${currentModel.name} is below the requested ${reqMeta.shortLabel} floor.`
+        : shouldSwitchModel
+          ? qualityUpgradeCost > 0
+            ? `Switch from ${currentModel.name} to ${recommendedModel.name} to meet the modeled ${reqMeta.shortLabel} floor.`
+            : `Switch from ${currentModel.name} to ${recommendedModel.name} to reduce spend while meeting the modeled ${reqMeta.shortLabel} floor.`
+          : `Keep ${currentModel.name}; it meets the modeled ${reqMeta.shortLabel} floor.`,
       monthlySavings: roundMoney(downgradeSavings),
+      monthlyCostIncrease: roundMoney(qualityUpgradeCost),
       costAfterStep: roundMoney(postDowngradeCost),
-      applied: shouldDowngrade,
-      skippedReason: shouldDowngrade
+      applied: shouldSwitchModel,
+      skippedReason: shouldSwitchModel
         ? undefined
-        : `No lower-cost model meets the "${reqMeta.label}" quality floor for ${taskMeta.shortLabel}.`,
+        : !recommendedModel
+          ? `No qualifying alternative found for the "${reqMeta.label}" floor and ${taskMeta.shortLabel} task.`
+          : `No lower-cost model meets the modeled "${reqMeta.label}" floor for ${taskMeta.shortLabel}.`,
     },
   ];
 
   // --- Step 2: Smart routing (applied to post-downgrade model) ---
-  const candidateSmall = selectRoutingSmallModel(requests, inputTokens, outputTokens);
-  const smallBaseCost = computeBaseMonthlyCost(candidateSmall, requests, inputTokens, outputTokens).total;
+  const candidateSmall = recommendedModel
+    ? selectRoutingSmallModel(
+        line.taskType,
+        reqMeta.minRank,
+        requests,
+        inputTokens,
+        outputTokens,
+        getOptimizableModels(catalog)
+      )
+    : null;
+  const smallBaseCost = candidateSmall
+    ? computeBaseMonthlyCost(candidateSmall, requests, inputTokens, outputTokens).total
+    : Number.POSITIVE_INFINITY;
   const canRoute =
+    recommendedModel !== null &&
     line.qualityRequirement !== "frontier" &&
+    candidateSmall !== null &&
     candidateSmall.id !== recommendedModel.id &&
     smallBaseCost < postDowngradeCost - 0.01;
+  const routingModel = canRoute ? candidateSmall : null;
 
   const routingEasyShare = canRoute ? taskMeta.defaultRoutingShare : 0;
   const primaryShare = 1 - routingEasyShare;
@@ -395,19 +467,25 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
   waterfall.push({
     key: "routing",
     label: "Smart routing",
-    description: canRoute
-      ? `Route ${Math.round(routingEasyShare * 100)}% easy ${taskMeta.shortLabel.toLowerCase()} calls to ${candidateSmall.name}`
+    description: canRoute && routingModel
+      ? `Route ${Math.round(routingEasyShare * 100)}% of easy ${taskMeta.shortLabel.toLowerCase()} calls to ${routingModel.name}; production use requires evaluation.`
       : "No routing split applied",
     monthlySavings: roundMoney(routingSavings),
     costAfterStep: roundMoney(postRoutingCost),
     applied: canRoute && routingSavings >= 0.01,
     skippedReason:
-      line.qualityRequirement === "frontier"
+      !recommendedModel
+        ? "Routing skipped because no model meets the configured quality floor."
+        : line.qualityRequirement === "frontier"
         ? `Disabled because you marked quality as "Must stay frontier".`
         : !canRoute
-          ? `${recommendedModel.name} is already at or below the cheapest routing target cost.`
+          ? candidateSmall
+            ? `${recommendedModel.name} is already at or below the cheapest small model that meets the task quality floor.`
+            : `No small model meets the modeled ${reqMeta.shortLabel} floor for ${taskMeta.shortLabel}.`
           : undefined,
-    assumptions: canRoute ? taskMeta.routingRationale : undefined,
+    assumptions: canRoute
+      ? `${taskMeta.routingRationale} This is a modeled split, not a production routing evaluation.`
+      : undefined,
   });
 
   // --- Step 3: Prompt caching on eligible requests only ---
@@ -421,17 +499,19 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
       ? modelRequests * (1 - batchRatio)
       : modelRequests;
 
-  const primaryCache = computePromptCachingSavings(
-    recommendedModel,
-    cacheRequestsFor(recommendedModel, primaryRequests),
-    inputTokens,
-    prefixPct
-  );
+  const primaryCache = recommendedModel
+    ? computePromptCachingSavings(
+        recommendedModel,
+        cacheRequestsFor(recommendedModel, primaryRequests),
+        inputTokens,
+        prefixPct
+      )
+    : { savings: 0, effectiveInputCostAfterCache: 0, applied: false, note: "No quality-qualified model is available." };
   const routedCache =
-    canRoute && routedRequests > 0
+    routingModel && routedRequests > 0
       ? computePromptCachingSavings(
-          candidateSmall,
-          cacheRequestsFor(candidateSmall, routedRequests),
+          routingModel,
+          cacheRequestsFor(routingModel, routedRequests),
           inputTokens,
           prefixPct
         )
@@ -446,7 +526,7 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     key: "caching",
     label: "Prompt caching",
     description: cachingApplied
-      ? `Cache ${Math.round(prefixPct)}% repeated prefix on ${recommendedModel.name}${canRoute ? " + routed tier" : ""}`
+      ? `Cache ${Math.round(prefixPct)}% repeated prefix on ${recommendedModel?.name ?? currentModel.name}${canRoute ? " + routed tier" : ""}`
       : "No prompt caching savings applied",
     monthlySavings: roundMoney(cachingSavings),
     costAfterStep: roundMoney(postCachingCost),
@@ -459,10 +539,12 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
 
   // --- Step 4: Batch pricing without overlapping non-stacking cache savings ---
   let batchSavings = 0;
-  const modelTraffic = [
-    { model: recommendedModel, requests: primaryRequests },
-    ...(canRoute ? [{ model: candidateSmall, requests: routedRequests }] : []),
-  ];
+  const modelTraffic = recommendedModel
+    ? [
+        { model: recommendedModel, requests: primaryRequests },
+        ...(routingModel ? [{ model: routingModel, requests: routedRequests }] : []),
+      ]
+    : [];
 
   if (batchRatio > 0) {
     for (const { model, requests: modelRequests } of modelTraffic) {
@@ -515,6 +597,8 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     skippedReason:
       batchPct <= 0
         ? "0% of traffic marked as eligible for an async processing window."
+        : !recommendedModel
+          ? "Batch savings were not modeled because no model meets the configured quality floor."
         : !anyBatchSupported
           ? modelTraffic.some(({ model }) => model.batchStatus === "unknown")
             ? "Batch availability or discount is unverified for the selected model."
@@ -540,14 +624,17 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
 
   // Totals
   const monthlyListSavings = Math.max(0, currentMonthlyCost - optimizedListMonthlyCost);
+  const monthlyCostIncrease = Math.max(0, optimizedListMonthlyCost - currentMonthlyCost);
   const monthlyTotalSavingsWithMeterline = Math.max(0, currentMonthlyCost - optimizedWithMeterlineMonthlyCost);
   const savingsPercentList = currentMonthlyCost > 0 ? (monthlyListSavings / currentMonthlyCost) * 100 : 0;
   const savingsPercentWithMeterline =
     currentMonthlyCost > 0 ? (monthlyTotalSavingsWithMeterline / currentMonthlyCost) * 100 : 0;
 
   // Top 3 model options meeting quality requirement (plus current if not already in top 3? Keep cheapest 3 meeting req!)
-  const eligibleModels = getOptimizableModels()
-    .filter((m) => m.qualityTiers[line.taskType] >= reqMeta.minRank)
+  const comparisonModels = [...getOptimizableModels(catalog), ...(currentModelMeetsRequirement ? [currentModel] : [])]
+    .filter((model, index, models) => models.findIndex((entry) => entry.id === model.id) === index)
+    .filter((model) => isQualityEligible(model, line.taskType, reqMeta.minRank));
+  const eligibleModels = comparisonModels
     .map((model) => {
       const cost = computeBaseMonthlyCost(model, requests, inputTokens, outputTokens).total;
       const savingsVsCurrent = currentMonthlyCost - cost;
@@ -559,11 +646,12 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
         savingsVsCurrent: roundMoney(savingsVsCurrent),
         savingsPercent: Math.round(savingsPercent * 10) / 10,
         qualityRank: rank,
+        qualityEvidence: model.qualityEvidence[line.taskType],
         qualityLabel: QUALITY_RANK_LABELS[rank],
         meetsRequirement: true,
         tradeoff: buildTradeoffNote(model, currentModel, recommendedModel, line.taskType),
         isCurrent: model.id === currentModel.id,
-        isRecommended: model.id === recommendedModel.id,
+        isRecommended: model.id === recommendedModel?.id,
       } satisfies ModelComparisonOption;
     })
     .sort((a, b) => a.estimatedMonthlyCost - b.estimatedMonthlyCost);
@@ -574,9 +662,11 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
   const oneSentenceReason = buildOneSentenceReason({
     currentModel,
     recommendedModel,
+    currentModelMeetsRequirement,
+    qualityUpgradeCost,
     shouldDowngrade,
     canRoute,
-    candidateSmall,
+    routingModel,
     routingEasyShare,
     cachingApplied,
     batchApplied,
@@ -598,11 +688,14 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
     batchEligibleShare: batchPct,
     currentModel,
     recommendedModel,
-    routingSmallModel: canRoute ? candidateSmall : null,
+    currentModelMeetsRequirement,
+    qualityStatus,
+    routingSmallModel: routingModel,
     routingEasyShare,
     routingRationale: canRoute ? taskMeta.routingRationale : "Routing skipped.",
     currentMonthlyCost: roundMoney(currentMonthlyCost),
     optimizedListMonthlyCost: roundMoney(optimizedListMonthlyCost),
+    monthlyCostIncrease: roundMoney(monthlyCostIncrease),
     meterlineDiscountMonthly: roundMoney(meterlineDiscountMonthly),
     optimizedWithMeterlineMonthlyCost: roundMoney(optimizedWithMeterlineMonthlyCost),
     monthlyListSavings: roundMoney(monthlyListSavings),
@@ -626,10 +719,12 @@ export function optimizeWorkloadLine(line: WorkloadLineInput): LineOptimizationR
 
 function buildOneSentenceReason(params: {
   currentModel: ModelSpec;
-  recommendedModel: ModelSpec;
+  recommendedModel: ModelSpec | null;
+  currentModelMeetsRequirement: boolean;
+  qualityUpgradeCost: number;
   shouldDowngrade: boolean;
   canRoute: boolean;
-  candidateSmall: ModelSpec;
+  routingModel: ModelSpec | null;
   routingEasyShare: number;
   cachingApplied: boolean;
   batchApplied: boolean;
@@ -643,16 +738,23 @@ function buildOneSentenceReason(params: {
       ? Math.round((params.monthlyListSavings / params.currentMonthlyCost) * 100)
       : 0;
 
+  if (!params.recommendedModel) {
+    return `No qualifying alternative found. ${params.currentModel.name} is below the modeled "${params.reqLabel}" floor for ${params.taskLabel}; the report keeps its current cost and does not apply model, routing, cache, or batch savings.`;
+  }
+  if (!params.currentModelMeetsRequirement) {
+    const increase = params.qualityUpgradeCost > 0 ? ` Base model spend increases by $${params.qualityUpgradeCost.toFixed(2)}/month.` : "";
+    return `The current ${params.currentModel.name} placement is below the modeled "${params.reqLabel}" floor for ${params.taskLabel}. ${params.recommendedModel.name} is the lowest-cost catalog option above that floor.${increase} Validate it on representative examples; tier placement does not establish equivalent quality.`;
+  }
   if (params.monthlyListSavings < 1) {
-    return `${params.currentModel.name} is already the lowest-cost eligible option for this ${params.taskLabel.toLowerCase()} workload under "${params.reqLabel}".`;
+    return `${params.currentModel.name} is already the lowest-cost catalog option meeting the modeled "${params.reqLabel}" floor for ${params.taskLabel}.`;
   }
 
   const actions: string[] = [];
   if (params.shouldDowngrade) {
     actions.push(`moving to ${params.recommendedModel.name}`);
   }
-  if (params.canRoute) {
-    actions.push(`routing ${Math.round(params.routingEasyShare * 100)}% of easy calls to ${params.candidateSmall.name}`);
+  if (params.canRoute && params.routingModel) {
+    actions.push(`routing ${Math.round(params.routingEasyShare * 100)}% of easy calls to ${params.routingModel.name}`);
   }
   if (params.cachingApplied) {
     actions.push("caching the repeated prefix");
@@ -668,24 +770,28 @@ function buildOneSentenceReason(params: {
         ? `${actions[0]} and ${actions[1]}`
         : `${actions.slice(0, -1).join(", ")}, and ${actions[actions.length - 1]}`;
 
-  return `Cuts list-price spend by ${pct}% by ${actionText} while meeting your "${params.reqLabel}" quality floor.`;
+  return `Cuts list-price spend by ${pct}% by ${actionText} while meeting the modeled "${params.reqLabel}" task tier. Validate model choices and routing against representative examples before rollout.`;
 }
 
 export const LEVER_ORDER_EXPLANATION: string[] = [
-  "1. Model right-sizing — Swap to the cheapest model that meets your quality tier first so every downstream lever is priced against the target model, never the replaced one.",
-  "2. Smart routing — Send the assumed easy-request share (varies by task type) to the cheapest utility model; disabled if you require frontier quality.",
+  "1. Model right-sizing — Compare only catalog models whose task-specific modeled tier clears the selected floor. If no model qualifies, keep baseline cost and report no qualifying alternative.",
+  "2. Smart routing — Apply an assumed easy-request share only to small models that clear the same task-specific quality floor; production routing requires workload evaluation.",
   "3. Prompt caching — Apply real provider cache read and write pricing strictly to the remaining repeated-prefix input tokens on the target model(s).",
   "4. Batch API (24h) — Discount the batch-eligible share of remaining post-cache spend (non-stacking providers only discount output + uncached input).",
   "5. Committed capacity (Meterline) — Assumed flat 20% off the final post-lever list-price spend, shown separately so self-serve savings stay transparent.",
 ];
 
-export function calculateOptimizationReport(lines: WorkloadLineInput[]): OptimizationReport {
-  const lineResults = lines.map(optimizeWorkloadLine);
+export function calculateOptimizationReport(
+  lines: WorkloadLineInput[],
+  catalog: readonly ModelSpec[] = MODEL_CATALOG
+): OptimizationReport {
+  const lineResults = lines.map((line) => optimizeWorkloadLine(line, catalog));
 
   const currentMonthlyCost = roundMoney(lineResults.reduce((sum, l) => sum + l.currentMonthlyCost, 0));
   const optimizedListMonthlyCost = roundMoney(
     lineResults.reduce((sum, l) => sum + l.optimizedListMonthlyCost, 0)
   );
+  const monthlyCostIncrease = roundMoney(Math.max(0, optimizedListMonthlyCost - currentMonthlyCost));
   const meterlineDiscountMonthly = roundMoney(
     lineResults.reduce((sum, l) => sum + l.meterlineDiscountMonthly, 0)
   );
@@ -729,6 +835,7 @@ export function calculateOptimizationReport(lines: WorkloadLineInput[]): Optimiz
     totalMonthlyTokens,
     currentMonthlyCost,
     optimizedListMonthlyCost,
+    monthlyCostIncrease,
     meterlineDiscountMonthly,
     optimizedWithMeterlineMonthlyCost,
     monthlyListSavings,
