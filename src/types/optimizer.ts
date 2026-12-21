@@ -169,8 +169,12 @@ export interface LineOptimizationResult {
   batchEligibleShare: number;
   currentModel: ModelSpec;
   recommendedModel: ModelSpec | null;
-  currentModelMeetsRequirement: boolean;
-  qualityStatus: "current-meets-floor" | "upgrade-required" | "no-qualifying-alternative";
+  currentModelMeetsRequirement: boolean | null;
+  qualityStatus:
+    | "current-meets-floor"
+    | "upgrade-required"
+    | "no-qualifying-alternative"
+    | "quality-unverified";
   routingSmallModel: ModelSpec | null;
   routingEasyShare: number;
   routingRationale: string;

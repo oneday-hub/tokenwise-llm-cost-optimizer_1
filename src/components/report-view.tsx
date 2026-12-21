@@ -62,8 +62,20 @@ export function ReportView({
   const displayedCostIncrease = Math.max(0, displayedOptimized - report.currentMonthlyCost);
 
   const hasQualityFloorMismatch = report.lines.some((line) => line.currentModelMeetsRequirement === false);
+  const hasUnverifiedQuality = report.lines.some(
+    (line) =>
+      line.qualityStatus === "quality-unverified" ||
+      line.currentModelMeetsRequirement === null
+  );
+  const hasUnrecordedQualityAssessment = report.lines.some(
+    (line) => line.currentModelMeetsRequirement === undefined
+  );
   const isMinimal =
-    report.savingsBand === "minimal" && displayedCostIncrease <= 0.01 && !hasQualityFloorMismatch;
+    report.savingsBand === "minimal" &&
+    displayedCostIncrease <= 0.01 &&
+    !hasQualityFloorMismatch &&
+    !hasUnverifiedQuality &&
+    !hasUnrecordedQualityAssessment;
   const isHigh = report.savingsBand === "high";
 
   return (
@@ -117,6 +129,14 @@ export function ReportView({
               <Badge className="bg-amber-500/20 text-amber-200 border-amber-400/30">
                 Review task quality requirements
               </Badge>
+            ) : hasUnverifiedQuality ? (
+              <Badge className="bg-amber-500/20 text-amber-200 border-amber-400/30">
+                Task quality evidence unverified
+              </Badge>
+            ) : hasUnrecordedQualityAssessment ? (
+              <Badge className="bg-slate-500/20 text-slate-200 border-slate-400/30">
+                Quality assessment not recorded
+              </Badge>
             ) : isMinimal ? (
               <Badge className="bg-indigo-500/20 text-indigo-200 border-indigo-400/30">
                 Honest verdict · Already efficient
@@ -129,8 +149,12 @@ export function ReportView({
             )}
             <p className="mt-2 text-sm text-slate-300 max-w-xl">
               {hasQualityFloorMismatch
-                ? "At least one current model falls below its selected task quality floor. Review the line recommendations; tier placement is an estimate and does not establish equivalent quality."
-                : isMinimal
+                ? "At least one current model has a recorded task-quality placement below its selected floor. Review the line recommendations; tier placement is an estimate and does not establish equivalent quality."
+                : hasUnverifiedQuality
+                  ? "At least one current model lacks verified task-quality evidence. TokenWise does not assume that it fails the quality requirement or automatically switch it. Other supported cost optimizations are estimated separately."
+                  : hasUnrecordedQualityAssessment
+                    ? "This report was generated before task-quality assessment was recorded. TokenWise cannot reconstruct the original quality decision from this saved snapshot."
+                    : isMinimal
                 ? "Good news: your current setup is already well-optimized. We don't invent savings—most teams lose money on frontier-for-everything defaults, and you aren't."
                 : "Calculated deterministically with strict waterfall ordering so no dollar is ever double-counted."}
             </p>
