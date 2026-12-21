@@ -99,7 +99,7 @@ export async function POST(request: Request) {
       {
         ok: false,
         code: "RATE_LIMITED",
-        message: \`Too many intake requests from your network. Try again in \${rateLimit.retryAfterSeconds}s, or use the manual form right away.\`,
+        message: `Too many intake requests from your network. Try again in ${rateLimit.retryAfterSeconds}s, or use the manual form right away.`,
       },
       {
         status: 429,
@@ -133,7 +133,7 @@ export async function POST(request: Request) {
       {
         ok: false,
         code: "DAILY_CAP_REACHED",
-        message: \`Today's $\${budget.capUsd.toFixed(2)} AI intake safety cap has been reached. All calculations still work — use the manual form or a preset below.\`,
+        message: `Today's $${budget.capUsd.toFixed(2)} AI intake safety cap has been reached. All calculations still work — use the manual form or a preset below.`,
       },
       { status: 429 }
     );

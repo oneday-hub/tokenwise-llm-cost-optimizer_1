@@ -16,7 +16,7 @@ function createAtomicRedisMock() {
     const reservationKey = keys[1];
     const current = spend.get(spendKey) ?? 0;
     const id = String(args[0]);
-    const recordKey = \`\${reservationKey}:\${id}\`;
+    const recordKey = `${reservationKey}:${id}`;
 
     if (script.includes("tokenwise-reserve-daily-budget-v1")) {
       const amount = Number(args[1]);

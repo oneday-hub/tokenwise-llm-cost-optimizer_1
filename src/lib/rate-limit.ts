@@ -47,8 +47,8 @@ function getUtcDateKey(date: Date): string {
 
 function getDailyRedisKeys(utcDate: string): [string, string] {
   return [
-    \`tokenwise:llm-spend:v2:\${utcDate}\`,
-    \`tokenwise:llm-reservations:v2:\${utcDate}\`,
+    `tokenwise:llm-spend:v2:${utcDate}`,
+    `tokenwise:llm-reservations:v2:${utcDate}`,
   ];
 }
 
@@ -121,7 +121,7 @@ function memoryRateLimit(
   windowSeconds: number
 ): RateLimitResult {
   const mem = checkMemoryRateLimit(
-    \`tokenwise:rl:\${namespace}:\${ip}\`,
+    `tokenwise:rl:${namespace}:${ip}`,
     limit,
     windowSeconds * 1000
   );
@@ -150,8 +150,8 @@ export async function enforceRateLimit(
     try {
       const limiter = new Ratelimit({
         redis,
-        limiter: Ratelimit.slidingWindow(limit, \`\${windowSeconds} s\`),
-        prefix: \`tokenwise:rl:\${namespace}\`,
+        limiter: Ratelimit.slidingWindow(limit, `${windowSeconds} s`),
+        prefix: `tokenwise:rl:${namespace}`,
       });
       const result = await limiter.limit(ip);
       const retryAfterSeconds = Math.max(1, Math.ceil((result.reset - Date.now()) / 1000));
@@ -219,7 +219,7 @@ export type BudgetSettlementResult =
  * The Lua script performs the read/check/increment/reservation-record/TTL
  * operations atomically across all serverless instances.
  */
-export const RESERVE_DAILY_LLM_BUDGET_SCRIPT = String.raw\`
+export const RESERVE_DAILY_LLM_BUDGET_SCRIPT = String.raw`
 -- tokenwise-reserve-daily-budget-v1
 local current = tonumber(redis.call("GET", KEYS[1]) or "0")
 local existing = redis.call("HGET", KEYS[2], ARGV[1])
@@ -243,13 +243,13 @@ redis.call("HSET", KEYS[2], ARGV[1], tostring(amount) .. ":reserved")
 redis.call("EXPIRE", KEYS[1], ttl)
 redis.call("EXPIRE", KEYS[2], ttl)
 return {1, nextTotal, amount, "reserved"}
-\`;
+`;
 
 /**
  * Settle exactly once. If usage is unknown, the original reservation remains
  * charged and is marked uncertain; it is never released optimistically.
  */
-export const SETTLE_DAILY_LLM_BUDGET_SCRIPT = String.raw\`
+export const SETTLE_DAILY_LLM_BUDGET_SCRIPT = String.raw`
 -- tokenwise-settle-daily-budget-v1
 local current = tonumber(redis.call("GET", KEYS[1]) or "0")
 local existing = redis.call("HGET", KEYS[2], ARGV[1])
@@ -288,7 +288,7 @@ redis.call("HSET", KEYS[2], ARGV[1], tostring(actual) .. ":settled")
 redis.call("EXPIRE", KEYS[1], ttl)
 redis.call("EXPIRE", KEYS[2], ttl)
 return {1, nextTotal, reserved, "settled"}
-\`;
+`;
 
 function parseScriptResult(result: unknown): [number, number, number, string] | null {
   if (!Array.isArray(result) || result.length < 4) return null;
@@ -314,7 +314,7 @@ function reserveInMemory(
   reservedMicroUsd: number,
   capUsd: number
 ): BudgetReservationResult {
-  const key = \`tokenwise:llm-spend:v2:\${utcDate}\`;
+  const key = `tokenwise:llm-spend:v2:${utcDate}`;
   const existing = memoryReservations.get(reservationId);
   const current = memoryDailySpend.get(key) ?? 0;
 
@@ -457,7 +457,7 @@ export async function settleDailyLlmBudget(
       return "uncertain";
     }
 
-    const key = \`tokenwise:llm-spend:v2:\${reservation.utcDate}\`;
+    const key = `tokenwise:llm-spend:v2:${reservation.utcDate}`;
     const current = memoryDailySpend.get(key) ?? 0;
     memoryDailySpend.set(
       key,
