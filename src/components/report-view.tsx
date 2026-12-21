@@ -285,7 +285,7 @@ export function ReportView({
                 Your stack is already efficient ({formatCurrency(report.monthlyListSavings)}/mo remaining gap)
               </h2>
               <p className="text-sm text-indigo-900/90 leading-relaxed">
-                We won&apos;t manufacture bogus savings just to book a call. Keep your current setup—and optionally drop your email below so we can notify you when providers lower prices for these exact models.
+                We won&apos;t manufacture bogus savings just to book a call. Keep your current setup, or register interest in future provider-price updates. Automated price monitoring and notifications are not active yet.
               </p>
             </div>
           </div>
