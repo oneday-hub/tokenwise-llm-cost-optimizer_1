@@ -15,8 +15,8 @@ export function ModelComparisonTable({ options }: ModelComparisonTableProps) {
       <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <p className="font-semibold">No qualifying alternative found.</p>
         <p className="mt-1 text-xs leading-relaxed">
-          The current model does not meet the modeled task quality floor, and no eligible catalog model clears it.
-          TokenWise keeps the current cost and does not apply model, routing, caching, or batch savings.
+          No eligible catalog alternative with verified pricing and sufficient task-quality evidence is available for this workload.
+          TokenWise does not invent a model recommendation.
         </p>
       </div>
     );
@@ -92,8 +92,12 @@ export function ModelComparisonTable({ options }: ModelComparisonTableProps) {
                 </Badge>
               </td>
               <td className="px-4 py-3 align-top text-xs text-slate-600">
-                <span>{opt.qualityEvidence?.status === "benchmark-informed" ? "Benchmark-informed" : "Heuristic"}</span>
-                {opt.qualityEvidence?.sourceUrls.map((sourceUrl) => (
+                <span>{opt.qualityEvidence?.status === "benchmark-informed"
+                    ? "Benchmark-informed"
+                    : opt.qualityEvidence?.status === "heuristic"
+                      ? "Heuristic"
+                      : "Not recorded"}</span>
+                {(opt.qualityEvidence?.sourceUrls ?? []).map((sourceUrl) => (
                   <a
                     key={sourceUrl}
                     href={sourceUrl}

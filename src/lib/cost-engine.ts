@@ -279,6 +279,21 @@ function isQualityEligible(model: ModelSpec, taskType: TaskType, minRank: Qualit
   );
 }
 
+/**
+ * Assess the recorded task tier separately from automatic recommendation eligibility.
+ * null means the catalogue has not verified enough task-quality evidence to assess it.
+ */
+function assessCurrentModelQuality(
+  model: ModelSpec,
+  taskType: TaskType,
+  minRank: QualityTierRank
+): boolean | null {
+  if (model.qualityEvidence[taskType].status === "unverified") {
+    return null;
+  }
+  return model.qualityTiers[taskType] >= minRank;
+}
+
 function getOptimizableModels(catalog: readonly ModelSpec[] = MODEL_CATALOG): ModelSpec[] {
   return catalog.filter(
     (model) =>
@@ -380,23 +395,37 @@ export function optimizeWorkloadLine(
     outputTokens,
     getOptimizableModels(catalog)
   );
-  const currentModelMeetsRequirement = isQualityEligible(currentModel, line.taskType, reqMeta.minRank);
+  const currentModelMeetsRequirement = assessCurrentModelQuality(
+    currentModel,
+    line.taskType,
+    reqMeta.minRank
+  );
   const cheapestEligibleCost = cheapestEligible
     ? computeBaseMonthlyCost(cheapestEligible, requests, inputTokens, outputTokens).total
     : null;
+
+  // Unknown current-model evidence must not be reported as a quality failure or
+  // trigger an automatic model switch. Known below-floor models can be upgraded.
   const recommendedModel =
-    cheapestEligible &&
-    (!currentModelMeetsRequirement ||
-      (cheapestEligibleCost !== null && cheapestEligibleCost < currentMonthlyCost - 0.01))
-      ? cheapestEligible
-      : currentModelMeetsRequirement
-        ? currentModel
-        : null;
-  const qualityStatus = !recommendedModel
-    ? "no-qualifying-alternative"
-    : currentModelMeetsRequirement
-      ? "current-meets-floor"
-      : "upgrade-required";
+    currentModelMeetsRequirement === null
+      ? null
+      : cheapestEligible &&
+          (
+            currentModelMeetsRequirement === false ||
+            (cheapestEligibleCost !== null && cheapestEligibleCost < currentMonthlyCost - 0.01)
+          )
+        ? cheapestEligible
+        : currentModelMeetsRequirement
+          ? currentModel
+          : null;
+  const qualityStatus =
+    currentModelMeetsRequirement === null
+      ? "quality-unverified"
+      : !recommendedModel
+        ? "no-qualifying-alternative"
+        : currentModelMeetsRequirement
+          ? "current-meets-floor"
+          : "upgrade-required";
   const recommendedCost = recommendedModel
     ? computeBaseMonthlyCost(recommendedModel, requests, inputTokens, outputTokens).total
     : currentMonthlyCost;
@@ -406,28 +435,35 @@ export function optimizeWorkloadLine(
     recommendedModel !== null ? Math.max(0, recommendedCost - currentMonthlyCost) : 0;
   const shouldSwitchModel = recommendedModel !== null && recommendedModel.id !== currentModel.id;
   const postDowngradeCost = recommendedCost;
+  const modelForNonQualityLevers =
+    recommendedModel ??
+    (qualityStatus === "quality-unverified" ? currentModel : null);
   const downgradeSavings = Math.max(0, currentMonthlyCost - postDowngradeCost);
 
   const waterfall: LeverStep[] = [
     {
       key: "downgrade",
       label: "Model right-sizing",
-      description: !recommendedModel
-        ? `No qualifying alternative found; ${currentModel.name} is below the requested ${reqMeta.shortLabel} floor.`
-        : shouldSwitchModel
-          ? qualityUpgradeCost > 0
-            ? `Switch from ${currentModel.name} to ${recommendedModel.name} to meet the modeled ${reqMeta.shortLabel} floor.`
-            : `Switch from ${currentModel.name} to ${recommendedModel.name} to reduce spend while meeting the modeled ${reqMeta.shortLabel} floor.`
-          : `Keep ${currentModel.name}; it meets the modeled ${reqMeta.shortLabel} floor.`,
+      description: qualityStatus === "quality-unverified"
+        ? `Task-quality evidence for ${currentModel.name} is unverified; no automatic model switch is made.`
+        : !recommendedModel
+          ? `No qualifying alternative found; ${currentModel.name} is below the requested ${reqMeta.shortLabel} floor.`
+          : shouldSwitchModel
+            ? qualityUpgradeCost > 0
+              ? `Switch from ${currentModel.name} to ${recommendedModel.name} to meet the modeled ${reqMeta.shortLabel} floor.`
+              : `Switch from ${currentModel.name} to ${recommendedModel.name} to reduce spend while meeting the modeled ${reqMeta.shortLabel} floor.`
+            : `Keep ${currentModel.name}; it meets the modeled ${reqMeta.shortLabel} floor.`,
       monthlySavings: roundMoney(downgradeSavings),
       monthlyCostIncrease: roundMoney(qualityUpgradeCost),
       costAfterStep: roundMoney(postDowngradeCost),
       applied: shouldSwitchModel,
       skippedReason: shouldSwitchModel
         ? undefined
-        : !recommendedModel
-          ? `No qualifying alternative found for the "${reqMeta.label}" floor and ${taskMeta.shortLabel} task.`
-          : `No lower-cost model meets the modeled "${reqMeta.label}" floor for ${taskMeta.shortLabel}.`,
+        : qualityStatus === "quality-unverified"
+          ? "Automatic model selection skipped because current task-quality evidence is unverified."
+          : !recommendedModel
+            ? `No qualifying alternative found for the "${reqMeta.label}" floor and ${taskMeta.shortLabel} task.`
+            : `No lower-cost model meets the modeled "${reqMeta.label}" floor for ${taskMeta.shortLabel}.`,
     },
   ];
 
@@ -474,9 +510,11 @@ export function optimizeWorkloadLine(
     costAfterStep: roundMoney(postRoutingCost),
     applied: canRoute && routingSavings >= 0.01,
     skippedReason:
-      !recommendedModel
-        ? "Routing skipped because no model meets the configured quality floor."
-        : line.qualityRequirement === "frontier"
+      qualityStatus === "quality-unverified"
+        ? "Routing skipped because current task-quality evidence is unverified; no automatic routing is safe."
+        : !recommendedModel
+          ? "Routing skipped because no model meets the configured quality floor."
+          : line.qualityRequirement === "frontier"
         ? `Disabled because you marked quality as "Must stay frontier".`
         : !canRoute
           ? candidateSmall
@@ -499,10 +537,10 @@ export function optimizeWorkloadLine(
       ? modelRequests * (1 - batchRatio)
       : modelRequests;
 
-  const primaryCache = recommendedModel
+  const primaryCache = modelForNonQualityLevers
     ? computePromptCachingSavings(
-        recommendedModel,
-        cacheRequestsFor(recommendedModel, primaryRequests),
+        modelForNonQualityLevers,
+        cacheRequestsFor(modelForNonQualityLevers, primaryRequests),
         inputTokens,
         prefixPct
       )
@@ -526,7 +564,7 @@ export function optimizeWorkloadLine(
     key: "caching",
     label: "Prompt caching",
     description: cachingApplied
-      ? `Cache ${Math.round(prefixPct)}% repeated prefix on ${recommendedModel?.name ?? currentModel.name}${canRoute ? " + routed tier" : ""}`
+      ? `Cache ${Math.round(prefixPct)}% repeated prefix on ${modelForNonQualityLevers?.name ?? currentModel.name}${canRoute ? " + routed tier" : ""}`
       : "No prompt caching savings applied",
     monthlySavings: roundMoney(cachingSavings),
     costAfterStep: roundMoney(postCachingCost),
@@ -539,9 +577,9 @@ export function optimizeWorkloadLine(
 
   // --- Step 4: Batch pricing without overlapping non-stacking cache savings ---
   let batchSavings = 0;
-  const modelTraffic = recommendedModel
+  const modelTraffic = modelForNonQualityLevers
     ? [
-        { model: recommendedModel, requests: primaryRequests },
+        { model: modelForNonQualityLevers, requests: primaryRequests },
         ...(routingModel ? [{ model: routingModel, requests: routedRequests }] : []),
       ]
     : [];
@@ -597,8 +635,8 @@ export function optimizeWorkloadLine(
     skippedReason:
       batchPct <= 0
         ? "0% of traffic marked as eligible for an async processing window."
-        : !recommendedModel
-          ? "Batch savings were not modeled because no model meets the configured quality floor."
+        : !modelForNonQualityLevers
+          ? "Batch savings were not modeled because no model can be safely priced for this workload."
         : !anyBatchSupported
           ? modelTraffic.some(({ model }) => model.batchStatus === "unknown")
             ? "Batch availability or discount is unverified for the selected model."
@@ -720,7 +758,7 @@ export function optimizeWorkloadLine(
 function buildOneSentenceReason(params: {
   currentModel: ModelSpec;
   recommendedModel: ModelSpec | null;
-  currentModelMeetsRequirement: boolean;
+  currentModelMeetsRequirement: boolean | null;
   qualityUpgradeCost: number;
   shouldDowngrade: boolean;
   canRoute: boolean;
@@ -738,6 +776,9 @@ function buildOneSentenceReason(params: {
       ? Math.round((params.monthlyListSavings / params.currentMonthlyCost) * 100)
       : 0;
 
+  if (params.currentModelMeetsRequirement === null) {
+    return `Task-quality evidence for ${params.currentModel.name} is unverified for ${params.taskLabel}. TokenWise cannot confirm that it meets the "${params.reqLabel}" floor, so it does not automatically switch or route the model. Supported caching and batch estimates are evaluated separately.`;
+  }
   if (!params.recommendedModel) {
     return `No qualifying alternative found. ${params.currentModel.name} is below the modeled "${params.reqLabel}" floor for ${params.taskLabel}; the report keeps its current cost and does not apply model, routing, cache, or batch savings.`;
   }

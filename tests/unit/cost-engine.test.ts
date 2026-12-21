@@ -116,6 +116,30 @@ describe("Quality-constrained model selection", () => {
     ).toBeNull();
   });
 
+  it("distinguishes unverified current-model quality from a quality-floor failure", () => {
+    const result = optimizeWorkloadLine({
+      id: "unverified-quality",
+      name: "Groq classification workload",
+      provider: "groq",
+      modelId: "groq-gpt-oss-20b",
+      requestsPerMonth: 30_000,
+      avgInputTokens: 400,
+      avgOutputTokens: 30,
+      taskType: "classification",
+      qualityRequirement: "cheapest",
+      repeatedPrefixShare: 10,
+      batchEligibleShare: 100,
+    });
+
+    expect(result.currentModelMeetsRequirement).toBeNull();
+    expect(result.qualityStatus).toBe("quality-unverified");
+    expect(result.recommendedModel).toBeNull();
+    expect(result.oneSentenceReason).toContain("unverified");
+    expect(result.oneSentenceReason).not.toContain("is below");
+    expect(result.leverBreakdown.batch).toBeGreaterThan(0);
+    expect(result.routingEasyShare).toBe(0);
+  });
+
   it("exposes benchmark-informed coding evidence without treating it as an equivalence claim", () => {
     const astra = getModelById("gpt-6.3-astra")!;
     expect(astra.qualityEvidence.code.status).toBe("benchmark-informed");
