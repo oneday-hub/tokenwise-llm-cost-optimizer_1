@@ -8,6 +8,8 @@ const MICRO_USD_PER_USD = 1_000_000;
 const REDIS_TTL_SECONDS = 60 * 60 * 48;
 
 type RedisFactory = () => Redis | null;
+const IS_TEST_RUNTIME =
+  process.env.NODE_ENV === "test" || process.env.VITEST === "true";
 let redisFactoryForTests: RedisFactory | null = null;
 
 /**
@@ -15,7 +17,7 @@ let redisFactoryForTests: RedisFactory | null = null;
  * replace the configured Redis client at runtime.
  */
 export function setRedisFactoryForTests(factory: RedisFactory | null): void {
-  if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true") {
+  if (!IS_TEST_RUNTIME) {
     throw new Error("Redis test injection is only available from the Vitest runner.");
   }
   redisFactoryForTests = factory;

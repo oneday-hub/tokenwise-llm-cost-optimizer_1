@@ -29,16 +29,6 @@ export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> 
     pricingUrl: "https://developers.openai.com/api/docs/models/gpt-6-luna",
     checkedDate: "2026-12-21",
   },
-  "gpt-6.1-terra": {
-    modelId: "gpt-6.1-terra",
-    reasoningEffort: "low",
-    inputPer1M: 1.00,
-    cachedInputPer1M: 0.05,
-    cacheWritePer1M: 1.25,
-    outputPer1M: 5.00,
-    pricingUrl: "https://developers.openai.com/api/docs/pricing",
-    checkedDate: "2026-12-21",
-  },
   "gpt-6.2-sol": {
     modelId: "gpt-6.2-sol",
     reasoningEffort: "low",

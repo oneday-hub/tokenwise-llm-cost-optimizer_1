@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MODEL_CATALOG } from "@/lib/pricing";
 import {
   calculateActualIntakeCostMicroUsd,
   DEFAULT_OPENAI_INTAKE_MODEL,
@@ -13,6 +14,25 @@ describe("model-specific intake budget pricing", () => {
     expect(model?.modelId).toBe("gpt-6-luna");
     expect(model?.inputPer1M).toBe(0.1);
     expect(model?.outputPer1M).toBe(0.5);
+  });
+
+  it("keeps the intake allowlist aligned with active verified OpenAI catalogue models and prices", () => {
+    for (const model of Object.values(INTAKE_MODEL_PRICING)) {
+      const catalog = MODEL_CATALOG.find((candidate) => candidate.id === model.modelId);
+      expect(catalog, model.modelId).toBeDefined();
+      expect(catalog?.provider).toBe("openai");
+      expect(catalog?.providerModelId).toBe(model.modelId);
+      expect(catalog?.availability).toBe("active");
+      expect(catalog?.pricingVerification).toBe("verified");
+      expect(model.inputPer1M).toBe(catalog?.inputPer1M);
+      expect(model.outputPer1M).toBe(catalog?.outputPer1M);
+      expect(model.cachedInputPer1M).toBe(catalog?.cacheReadPer1M);
+
+      const cacheWriteRate = catalog?.cacheWriteRates.find(
+        (rate) => rate.retention === "30m"
+      );
+      expect(model.cacheWritePer1M).toBe(cacheWriteRate?.pricePer1M);
+    }
   });
 
   it("calculates different reservations for different configured models", () => {
