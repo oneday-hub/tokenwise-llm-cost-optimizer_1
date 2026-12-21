@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ReportView } from "@/components/report-view";
 import { getPublicReportById } from "@/lib/supabase";
+import { ReportStorageUnavailableError } from "@/lib/report-storage";
 import { formatCurrency, getBaseUrl } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,19 @@ export async function generateMetadata(context: {
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await context.params;
-  const record = await getPublicReportById(id);
+  let record: Awaited<ReturnType<typeof getPublicReportById>>;
+
+  try {
+    record = await getPublicReportById(id);
+  } catch (error) {
+    if (error instanceof ReportStorageUnavailableError) {
+      return {
+        title: "Report temporarily unavailable",
+        description: "TokenWise could not reach report storage. Please try again later.",
+      };
+    }
+    throw error;
+  }
 
   if (!record) {
     return { title: "Report not found" };

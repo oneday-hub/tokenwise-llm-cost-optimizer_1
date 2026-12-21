@@ -4,6 +4,7 @@ import { sendReportEmail } from "@/lib/email";
 import { enforceRateLimit, getClientIp } from "@/lib/rate-limit";
 import { saveReportRequestSchema } from "@/lib/schemas";
 import { saveReportAndLead } from "@/lib/supabase";
+import { ReportStorageUnavailableError } from "@/lib/report-storage";
 import { getBaseUrl, makeShareId } from "@/lib/utils";
 
 export const runtime = "nodejs";
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
     );
   }
 
-  // Honeypot anti-bot check (website field must be empty)
+  // Honeypot anti-bot check (website field must be empty).
   if (parsed.data.lead.website && parsed.data.lead.website.length > 0) {
     return NextResponse.json({ ok: false, message: "Submission rejected." }, { status: 400 });
   }
@@ -98,12 +99,21 @@ export async function POST(request: Request) {
       emailStatus: emailResult.status,
       emailMessage: emailResult.message,
     });
-  } catch (err) {
+  } catch (error) {
+    if (error instanceof ReportStorageUnavailableError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "REPORT_STORAGE_UNAVAILABLE",
+          message: "Report storage is temporarily unavailable. Your report was not confirmed as saved. Please try again later.",
+        },
+        { status: 503 }
+      );
+    }
+
+    console.error("Unexpected error while saving a report.", error);
     return NextResponse.json(
-      {
-        ok: false,
-        message: err instanceof Error ? err.message : "Could not save report right now. Please try again.",
-      },
+      { ok: false, code: "REPORT_SAVE_FAILED", message: "Could not save your report right now. Please try again later." },
       { status: 500 }
     );
   }

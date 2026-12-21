@@ -1,6 +1,33 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("TokenWise core user journeys", () => {
+  test("mobile navigation is accessible and closes after escape or navigation", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    const trigger = page.getByRole("button", { name: "Open navigation menu" });
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+
+    const dialog = page.getByRole("dialog", { name: "Navigate TokenWise" });
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("navigation", { name: "Mobile primary navigation" })
+    ).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Calculator" })).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Results" })).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Methodology" })).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await trigger.click();
+    await dialog.getByRole("link", { name: "Calculator" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/#optimizer$/);
+  });
+
   test("starts empty and direct results navigation shows no sample report", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Your workload lines (0)" })).toBeVisible();
@@ -115,8 +142,8 @@ test.describe("TokenWise core user journeys", () => {
     await expect(page.getByText(/Your stack is already efficient/i)).toBeVisible();
     await expect(page.getByText("Register interest in future price updates")).toBeVisible();
     await expect(
-      page.getByText(/Automated price monitoring and notifications are not active yet/i)
-    ).toBeVisible();
+  page.getByText(/Automated price monitoring and notifications are not active yet/i).first()
+).toBeVisible();
     await expect(page.getByRole("button", { name: "Register interest" })).toBeVisible();
     await expect(page.getByText(/Alert me on price drops|Price alerts enabled/i)).toHaveCount(0);
   });

@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 import { getPublicReportById } from "@/lib/supabase";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, getBaseUrl } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const size = { width: 1200, height: 630 };
@@ -11,6 +11,7 @@ export default async function OpenGraphImage(context: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await context.params;
+  const displayHost = new URL(getBaseUrl()).host;
   const record = await getPublicReportById(id);
 
   const annualSavings = record ? formatCurrency(record.report.annualListSavings) : "$0";
@@ -117,7 +118,9 @@ export default async function OpenGraphImage(context: {
           }}
         >
           <span>Deterministic math · Zero double-counting · PII stripped</span>
-          <span style={{ color: "#e2e8f0", fontWeight: 600 }}>tokenwise.meterline.app</span>
+          <span style={{ color: "#e2e8f0", fontWeight: 600 }}>
+            {displayHost}
+          </span>
         </div>
       </div>
     ),
