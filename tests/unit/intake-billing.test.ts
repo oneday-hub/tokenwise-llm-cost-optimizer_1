@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateActualIntakeCostMicroUsd,
+  DEFAULT_OPENAI_INTAKE_MODEL,
+  estimateMaximumIntakeCostMicroUsd,
+  resolveIntakeModelPricing,
+} from "@/lib/intake-billing";
+
+describe("model-specific intake budget pricing", () => {
+  it("uses a currently supported default model with an explicit verified price", () => {
+    const model = resolveIntakeModelPricing();
+    expect(DEFAULT_OPENAI_INTAKE_MODEL).toBe("gpt-6-luna");
+    expect(model?.modelId).toBe("gpt-6-luna");
+    expect(model?.inputPer1M).toBe(0.1);
+    expect(model?.outputPer1M).toBe(0.5);
+  });
+
+  it("calculates different reservations for different configured models", () => {
+    const luna = resolveIntakeModelPricing("gpt-6-luna");
+    const astra = resolveIntakeModelPricing("gpt-6.3-astra");
+    expect(luna).not.toBeNull();
+    expect(astra).not.toBeNull();
+
+    const common = {
+      systemPrompt: "A fixed intake system prompt.",
+      userDescription: "We run a support assistant.",
+      responseFormat: { type: "json_schema", json_schema: { schema: { type: "object" } } },
+    };
+    const lunaMax = estimateMaximumIntakeCostMicroUsd({ ...common, model: luna! });
+    const astraMax = estimateMaximumIntakeCostMicroUsd({ ...common, model: astra! });
+    expect(astraMax).toBeGreaterThan(lunaMax);
+  });
+
+  it("rejects a model override without a verified budget price", () => {
+    expect(resolveIntakeModelPricing("made-up-model")).toBeNull();
+    expect(resolveIntakeModelPricing("gpt-4o-mini")).toBeNull();
+  });
+
+  it("reserves for the full UTF-8 prompt, response schema, output cap, and safety margin", () => {
+    const model = resolveIntakeModelPricing("gpt-6-luna")!;
+    const small = estimateMaximumIntakeCostMicroUsd({
+      model,
+      systemPrompt: "small",
+      userDescription: "small",
+      responseFormat: {},
+    });
+    const larger = estimateMaximumIntakeCostMicroUsd({
+      model,
+      systemPrompt: "s".repeat(2_000),
+      userDescription: "u".repeat(2_000),
+      responseFormat: { schema: "z".repeat(1_000) },
+    });
+    expect(larger).toBeGreaterThan(small);
+    expect(small).toBeGreaterThan(0);
+  });
+
+  it("uses actual model-specific input, cached-input, and output prices", () => {
+    const model = resolveIntakeModelPricing("gpt-6-luna")!;
+    const actual = calculateActualIntakeCostMicroUsd(model, {
+      prompt_tokens: 1_000,
+      completion_tokens: 500,
+      prompt_tokens_details: { cached_tokens: 400 },
+    });
+    // 600 * $0.10 + 400 * $0.01 + 500 * $0.50, all expressed in micro-USD.
+    expect(actual).toBe(314);
+  });
+
+  it("returns unknown rather than zero when token usage is missing", () => {
+    const model = resolveIntakeModelPricing()!;
+    expect(calculateActualIntakeCostMicroUsd(model, null)).toBeNull();
+    expect(
+      calculateActualIntakeCostMicroUsd(model, {
+        prompt_tokens: Number.NaN,
+        completion_tokens: 10,
+      })
+    ).toBeNull();
+  });
+});

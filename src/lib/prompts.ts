@@ -6,6 +6,79 @@ const CATALOG_SUMMARY = MODEL_CATALOG.filter(
   (m) => `- provider="${m.provider}", modelId="${m.id}" (${m.name}, ${m.sizeTier}, API id "${m.providerModelId}"${m.availability === "preview" ? ", preview" : ""}${m.recommendationStatus === "review-required" ? ", evaluation review required" : ""})`
 ).join("\n");
 
+
+const INTAKE_PROVIDER_IDS = ["openai", "anthropic", "google", "mistral", "deepseek", "groq"] as const;
+const INTAKE_TASK_TYPES = ["chat", "classification", "summarisation", "code", "rag", "agentic"] as const;
+const INTAKE_QUALITY_REQUIREMENTS = ["frontier", "balanced", "cheapest"] as const;
+const INTAKE_INFERRED_FIELDS = [
+  "name",
+  "provider",
+  "modelId",
+  "requestsPerMonth",
+  "avgInputTokens",
+  "avgOutputTokens",
+  "taskType",
+  "qualityRequirement",
+  "repeatedPrefixShare",
+  "batchEligibleShare",
+] as const;
+
+const INTAKE_MODEL_IDS = MODEL_CATALOG
+  .filter((model) => model.availability !== "deprecated" && model.pricingVerification === "verified")
+  .map((model) => model.id);
+
+export const INTAKE_RESPONSE_FORMAT = {
+  type: "json_schema",
+  json_schema: {
+    name: "tokenwise_workload_intake",
+    strict: true,
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["lines", "assumptionsNote"],
+      properties: {
+        lines: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: [
+              "name",
+              "provider",
+              "modelId",
+              "requestsPerMonth",
+              "avgInputTokens",
+              "avgOutputTokens",
+              "taskType",
+              "qualityRequirement",
+              "repeatedPrefixShare",
+              "batchEligibleShare",
+              "inferredFields",
+            ],
+            properties: {
+              name: { type: "string" },
+              provider: { type: "string", enum: INTAKE_PROVIDER_IDS },
+              modelId: { type: "string", enum: INTAKE_MODEL_IDS },
+              requestsPerMonth: { type: "integer" },
+              avgInputTokens: { type: "integer" },
+              avgOutputTokens: { type: "integer" },
+              taskType: { type: "string", enum: INTAKE_TASK_TYPES },
+              qualityRequirement: { type: "string", enum: INTAKE_QUALITY_REQUIREMENTS },
+              repeatedPrefixShare: { type: "number" },
+              batchEligibleShare: { type: "number" },
+              inferredFields: {
+                type: "array",
+                items: { type: "string", enum: INTAKE_INFERRED_FIELDS },
+              },
+            },
+          },
+        },
+        assumptionsNote: { type: "string" },
+      },
+    },
+  },
+} as const;
+
 export const INTAKE_SYSTEM_PROMPT = `You are a strict workload extraction parser for TokenWise, an LLM API cost optimizer.
 Your ONLY job is to convert a user's plain-English description of their LLM API usage into structured JSON workload lines.
 Do NOT calculate prices, costs, or savings. Do NOT invent extra workloads that the user did not mention.

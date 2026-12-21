@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
-import { INTAKE_SYSTEM_PROMPT } from "@/lib/prompts";
+import { INTAKE_RESPONSE_FORMAT, INTAKE_SYSTEM_PROMPT } from "@/lib/prompts";
+import {
+  calculateActualIntakeCostMicroUsd,
+  estimateMaximumIntakeCostMicroUsd,
+  INTAKE_MAX_COMPLETION_TOKENS,
+  resolveIntakeModelPricing,
+} from "@/lib/intake-billing";
 import {
   enforceRateLimit,
-  ESTIMATED_MAX_INTAKE_COST_USD,
   getClientIp,
-  reconcileDailyLlmBudget,
   reserveDailyLlmBudget,
+  settleDailyLlmBudget,
 } from "@/lib/rate-limit";
 import { intakeOutputSchema, intakeRequestSchema } from "@/lib/schemas";
 import { makeId } from "@/lib/utils";
@@ -15,11 +20,7 @@ export const runtime = "nodejs";
 
 const INTAKE_TIMEOUT_MS = 12_000;
 const RATE_LIMIT_MAX_REQUESTS = 10;
-const RATE_LIMIT_WINDOW_SEC = 60 * 10; // 10 requests per 10 minutes per IP
-
-// Conservative published pricing for gpt-4o-mini budget accounting ($/1M tokens)
-const MINI_INPUT_PER_1M = 0.15;
-const MINI_OUTPUT_PER_1M = 0.6;
+const RATE_LIMIT_WINDOW_SEC = 60 * 10;
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -61,15 +62,44 @@ export async function POST(request: Request) {
     );
   }
 
-  // 1) IP Rate Limiting
+  const modelPricing = resolveIntakeModelPricing();
+  if (!modelPricing) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "UNPRICED_INTAKE_MODEL",
+        message:
+          "The configured AI intake model has no verified budget price. Set OPENAI_INTAKE_MODEL to a supported, priced model or use the manual workload builder.",
+      },
+      { status: 503 }
+    );
+  }
+
+  // 1) IP rate limiting. Production never falls back to per-instance memory.
   const ip = getClientIp(request);
-  const rateLimit = await enforceRateLimit("intake", ip, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC);
+  const rateLimit = await enforceRateLimit(
+    "intake",
+    ip,
+    RATE_LIMIT_MAX_REQUESTS,
+    RATE_LIMIT_WINDOW_SEC
+  );
+  if (rateLimit.backend === "unavailable") {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "RATE_LIMIT_BACKEND_UNAVAILABLE",
+        message:
+          "AI intake is temporarily unavailable because distributed abuse protection cannot be reached. Manual workload entry and calculations still work.",
+      },
+      { status: 503 }
+    );
+  }
   if (!rateLimit.allowed) {
     return NextResponse.json(
       {
         ok: false,
         code: "RATE_LIMITED",
-        message: `Too many intake requests from your network. Try again in ${rateLimit.retryAfterSeconds}s, or use the manual form right away.`,
+        message: \`Too many intake requests from your network. Try again in \${rateLimit.retryAfterSeconds}s, or use the manual form right away.\`,
       },
       {
         status: 429,
@@ -78,41 +108,71 @@ export async function POST(request: Request) {
     );
   }
 
-  // 2) Hard Daily LLM Spend Cap ($5/day default)
-  const budget = await reserveDailyLlmBudget(ESTIMATED_MAX_INTAKE_COST_USD);
-  if (!budget.allowed) {
+  // 2) Reserve a conservative, model-specific maximum before any paid API request.
+  const maxCostMicroUsd = estimateMaximumIntakeCostMicroUsd({
+    model: modelPricing,
+    systemPrompt: INTAKE_SYSTEM_PROMPT,
+    userDescription: parsedRequest.data.description,
+    responseFormat: INTAKE_RESPONSE_FORMAT,
+    maxCompletionTokens: INTAKE_MAX_COMPLETION_TOKENS,
+  });
+  const budget = await reserveDailyLlmBudget(maxCostMicroUsd);
+  if (budget.status === "unavailable") {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "DAILY_BUDGET_UNAVAILABLE",
+        message:
+          "AI intake is temporarily unavailable because the shared daily spend limit cannot be enforced. Manual workload entry and calculations still work.",
+      },
+      { status: 503 }
+    );
+  }
+  if (budget.status === "cap-reached") {
     return NextResponse.json(
       {
         ok: false,
         code: "DAILY_CAP_REACHED",
-        message: `Today's $${budget.capUsd.toFixed(2)} AI intake safety cap has been reached. All calculations still work 100% — just use the manual form or a preset below.`,
+        message: \`Today's $\${budget.capUsd.toFixed(2)} AI intake safety cap has been reached. All calculations still work — use the manual form or a preset below.\`,
       },
       { status: 429 }
     );
   }
+  if (budget.status === "duplicate") {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "DUPLICATE_BUDGET_RESERVATION",
+        message: "This AI intake reservation was already used. Please submit the description again.",
+      },
+      { status: 409 }
+    );
+  }
 
-  const client = new OpenAI({ apiKey, timeout: INTAKE_TIMEOUT_MS, maxRetries: 0 });
-  const model = process.env.OPENAI_INTAKE_MODEL || "gpt-4o-mini";
+  const client = new OpenAI({
+    apiKey,
+    timeout: INTAKE_TIMEOUT_MS,
+    maxRetries: 0,
+  });
 
   try {
     const completion = await client.chat.completions.create({
-      model,
+      model: modelPricing.modelId,
       temperature: 0,
-      max_tokens: 900,
-      response_format: { type: "json_object" },
+      max_completion_tokens: INTAKE_MAX_COMPLETION_TOKENS,
+      response_format: INTAKE_RESPONSE_FORMAT,
       messages: [
         { role: "system", content: INTAKE_SYSTEM_PROMPT },
         { role: "user", content: parsedRequest.data.description },
       ],
     });
 
-    const usage = completion.usage;
-    if (usage) {
-      const actualUsd =
-        (usage.prompt_tokens / 1_000_000) * MINI_INPUT_PER_1M +
-        (usage.completion_tokens / 1_000_000) * MINI_OUTPUT_PER_1M;
-      await reconcileDailyLlmBudget(actualUsd, ESTIMATED_MAX_INTAKE_COST_USD);
-    }
+    // Settle spend before parsing output. Even malformed AI output consumed tokens.
+    const actualCostMicroUsd = calculateActualIntakeCostMicroUsd(
+      modelPricing,
+      completion.usage
+    );
+    await settleDailyLlmBudget(budget.reservation, actualCostMicroUsd);
 
     const rawText = completion.choices[0]?.message?.content;
     if (!rawText) {
@@ -152,9 +212,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // intakeOutputSchema already rejects unknown IDs and provider/model mismatches.
-    // Do not repair invalid model choices by silently substituting another model.
-    const sanitizedLines = validated.data.lines.map((line) => ({ ...line, id: makeId("ai") }));
+    // Runtime Zod validation still enforces numeric bounds and provider/model pairing.
+    const sanitizedLines = validated.data.lines.map((line) => ({
+      ...line,
+      id: makeId("ai"),
+    }));
 
     return NextResponse.json({
       ok: true,
@@ -166,20 +228,22 @@ export async function POST(request: Request) {
       },
     });
   } catch (err) {
-    // Release unused budget estimate if call failed before returning tokens
-    await reconcileDailyLlmBudget(0, ESTIMATED_MAX_INTAKE_COST_USD);
+    // A timeout/network error may occur after OpenAI processed and billed the request.
+    // Retain the reservation as uncertain; never release it on an ambiguous failure.
+    await settleDailyLlmBudget(budget.reservation, null);
 
     const isTimeout =
       err instanceof Error &&
-      (err.name === "APIConnectionTimeoutError" || err.message.toLowerCase().includes("timeout"));
+      (err.name === "APIConnectionTimeoutError" ||
+        err.message.toLowerCase().includes("timeout"));
 
     return NextResponse.json(
       {
         ok: false,
         code: isTimeout ? "TIMEOUT" : "UPSTREAM_ERROR",
         message: isTimeout
-          ? "The AI intake request timed out after 12 seconds. No cost was estimated — please use the manual workload builder below."
-          : "AI intake is temporarily unavailable. Please use the manual workload builder or a preset below.",
+          ? "The AI intake request timed out. Any usage that may have reached the provider is reserved conservatively; please use the manual workload builder."
+          : "AI intake is temporarily unavailable. Any usage that may have reached the provider is reserved conservatively; please use the manual workload builder or a preset.",
       },
       { status: isTimeout ? 504 : 502 }
     );
