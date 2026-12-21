@@ -2,6 +2,42 @@ import { Resend } from "resend";
 import { OptimizationReport } from "@/types/optimizer";
 import { formatCurrency } from "@/lib/utils";
 
+export interface ReportEmailCopy {
+  subject: string;
+  intro: string;
+  interestNotice: string | null;
+}
+
+/**
+ * Keeps confirmation email copy aligned with the actual feature state.
+ * "price_alerts" currently records interest only; it does not create an
+ * active provider-price monitoring subscription.
+ */
+export function getReportEmailCopy(params: {
+  title: string;
+  intent: "save_report" | "meterline_call" | "price_alerts";
+  annualSavings: string;
+}): ReportEmailCopy {
+  const safeTitle = params.title.replace(/[\\r\\n]+/g, " ").trim();
+
+  if (params.intent === "price_alerts") {
+    return {
+      subject: `Your TokenWise price-update interest was recorded — ${safeTitle}`,
+      intro:
+        "Your saved LLM cost breakdown is below. Your public report link does not expose your email or company name.",
+      interestNotice:
+        "You registered interest in future provider-price updates. This is an interest record only; automated provider-price monitoring and email alerts are not active yet.",
+    };
+  }
+
+  return {
+    subject: `Your TokenWise LLM Cost Report: save ${params.annualSavings}/yr`,
+    intro:
+      "Here is your saved LLM cost breakdown. Share links strip your email and company name automatically.",
+    interestNotice: null,
+  };
+}
+
 function escapeHtml(text: string): string {
   return text
     .replaceAll("&", "&amp;")
@@ -35,10 +71,11 @@ export async function sendReportEmail(params: {
   const optimizedMonthly = formatCurrency(params.report.optimizedListMonthlyCost);
   const annualSavings = formatCurrency(params.report.annualListSavings);
 
-  const subject =
-    params.intent === "price_alerts"
-      ? `Price alerts enabled — ${params.title}`
-      : `Your TokenWise LLM Cost Report: save ${annualSavings}/yr`;
+  const emailCopy = getReportEmailCopy({
+    title: params.title,
+    intent: params.intent,
+    annualSavings,
+  });
 
   const meterlineBlock =
     params.report.savingsBand === "high"
@@ -53,7 +90,11 @@ export async function sendReportEmail(params: {
     <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a;background:#ffffff;">
       <p style="font-size:12px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#059669;margin:0 0 8px;">TokenWise by Meterline</p>
       <h1 style="font-size:24px;margin:0 0 8px;line-height:1.25;">${safeTitle}</h1>
-      <p style="color:#475569;font-size:15px;margin:0 0 20px;">Here is your saved LLM cost breakdown. Share links strip your email and company name automatically.</p>
+      <p style="color:#475569;font-size:15px;margin:0 0 20px;">${escapeHtml(emailCopy.intro)}</p>
+      ${emailCopy.interestNotice ? `
+        <div style="margin:0 0 20px;padding:14px 16px;background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;">
+          <p style="margin:0;color:#92400e;font-size:14px;line-height:1.5;">${escapeHtml(emailCopy.interestNotice)}</p>
+        </div>` : ""}
 
       <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
         <tr>
@@ -86,7 +127,7 @@ export async function sendReportEmail(params: {
     const { error } = await resend.emails.send({
       from,
       to: params.to,
-      subject,
+      subject: emailCopy.subject,
       html,
     });
     if (error) {

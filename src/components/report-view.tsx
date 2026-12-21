@@ -25,6 +25,7 @@ import { LeadCaptureCard } from "@/components/lead-capture-card";
 import { OptimizationReport, WorkloadLineInput } from "@/types/optimizer";
 import { TASK_TYPE_META, QUALITY_REQ_META } from "@/lib/pricing";
 import { formatCurrency, formatNumber } from "@/lib/utils";
+import { getMeterlineBookingUrl } from "@/lib/booking-url";
 
 interface ReportViewProps {
   report: OptimizationReport;
@@ -46,6 +47,7 @@ export function ReportView({
   createdAt,
 }: ReportViewProps) {
   const [includeMeterline, setIncludeMeterline] = React.useState(false);
+  const bookingUrl = getMeterlineBookingUrl();
 
   const displayedOptimized = includeMeterline
     ? report.optimizedWithMeterlineMonthlyCost
@@ -256,18 +258,18 @@ export function ReportView({
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </a>
                 </Button>
-              ) : (
+              ) : bookingUrl ? (
                 <Button asChild variant="savings" size="lg">
                   <a
-                    href={process.env.NEXT_PUBLIC_METERLINE_BOOKING_URL || "https://cal.com/meterline/cost-review"}
+                    href={bookingUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                   >
                     Book a cost review
                     <ExternalLink className="h-4 w-4" aria-hidden="true" />
                   </a>
                 </Button>
-              )}
+              ) : null}
             </div>
           </div>
         </div>
@@ -283,7 +285,7 @@ export function ReportView({
                 Your stack is already efficient ({formatCurrency(report.monthlyListSavings)}/mo remaining gap)
               </h2>
               <p className="text-sm text-indigo-900/90 leading-relaxed">
-                We won&apos;t manufacture bogus savings just to book a call. Keep your current setup—and optionally drop your email below so we can notify you when providers lower prices for these exact models.
+                We won&apos;t manufacture bogus savings just to book a call. Keep your current setup, or register interest in future provider-price updates. Automated price monitoring and notifications are not active yet.
               </p>
             </div>
           </div>

@@ -14,7 +14,7 @@
 - **Review-gated AI button:** `Approve & calculate savings`
 - **Header button:** `Audit spend`
 - **Post-results high-savings CTA (>$1,000/mo):** `Save & talk to Meterline`
-- **Post-results lean-stack CTA (<$50/mo):** `Alert me on price drops`
+- **Post-results lean-stack CTA (<$50/mo):** `Register interest` in future provider-price updates. Automated monitoring and notifications are not active yet.
 
 ## Social Proof Block *(Illustrative / Mocked)*
 

@@ -140,7 +140,12 @@ test.describe("TokenWise core user journeys", () => {
 
     await expect(page).toHaveURL(/\/results/);
     await expect(page.getByText(/Your stack is already efficient/i)).toBeVisible();
-    await expect(page.getByText(/Tell me when prices drop/i)).toBeVisible();
+    await expect(page.getByText("Register interest in future price updates")).toBeVisible();
+    await expect(
+      page.getByText(/Automated price monitoring and notifications are not active yet/i)
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Register interest" })).toBeVisible();
+    await expect(page.getByText(/Alert me on price drops|Price alerts enabled/i)).toHaveCount(0);
   });
 
   test("falls back gracefully when AI intake is invoked without an API key", async ({ page }) => {
