@@ -7,6 +7,7 @@ export interface IntakeModelPricing {
   modelId: string;
   inputPer1M: number;
   cachedInputPer1M: number;
+  cacheWritePer1M: number;
   outputPer1M: number;
   pricingUrl: string;
   checkedDate: string;
@@ -23,15 +24,17 @@ export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> 
     reasoningEffort: "none",
     inputPer1M: 0.10,
     cachedInputPer1M: 0.01,
+    cacheWritePer1M: 0.125,
     outputPer1M: 0.50,
     pricingUrl: "https://developers.openai.com/api/docs/models/gpt-6-luna",
     checkedDate: "2026-12-21",
   },
   "gpt-6.1-terra": {
     modelId: "gpt-6.1-terra",
-    reasoningEffort: "none",
+    reasoningEffort: "low",
     inputPer1M: 1.00,
     cachedInputPer1M: 0.05,
+    cacheWritePer1M: 1.25,
     outputPer1M: 5.00,
     pricingUrl: "https://developers.openai.com/api/docs/pricing",
     checkedDate: "2026-12-21",
@@ -41,6 +44,7 @@ export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> 
     reasoningEffort: "low",
     inputPer1M: 2.00,
     cachedInputPer1M: 0.10,
+    cacheWritePer1M: 2.50,
     outputPer1M: 10.00,
     pricingUrl: "https://developers.openai.com/api/docs/pricing",
     checkedDate: "2026-12-21",
@@ -50,17 +54,9 @@ export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> 
     reasoningEffort: "low",
     inputPer1M: 8.00,
     cachedInputPer1M: 0.40,
+    cacheWritePer1M: 10.00,
     outputPer1M: 40.00,
     pricingUrl: "https://developers.openai.com/api/docs/pricing",
-    checkedDate: "2026-12-21",
-  },
-  "gpt-5.4-mini-2026-03-17": {
-    modelId: "gpt-5.4-mini-2026-03-17",
-    reasoningEffort: "none",
-    inputPer1M: 0.75,
-    cachedInputPer1M: 0.075,
-    outputPer1M: 4.50,
-    pricingUrl: "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
     checkedDate: "2026-12-21",
   },
 };
@@ -94,8 +90,15 @@ export function estimateMaximumIntakeCostMicroUsd(params: {
   const maxCompletionTokens =
     params.maxCompletionTokens ?? INTAKE_MAX_COMPLETION_TOKENS;
 
+  // We cannot reliably separate initial cache writes from ordinary uncached
+  // prompt tokens in Chat Completions usage. Reserve at the higher applicable
+  // input/cache-write price so the daily cap cannot under-reserve.
+  const conservativeInputRate = Math.max(
+    params.model.inputPer1M,
+    params.model.cacheWritePer1M
+  );
   const baseMicroUsd =
-    maxInputTokens * params.model.inputPer1M +
+    maxInputTokens * conservativeInputRate +
     maxCompletionTokens * params.model.outputPer1M;
 
   return Math.ceil((baseMicroUsd * RESERVATION_MARGIN_BPS) / 10_000);
@@ -133,7 +136,7 @@ export function calculateActualIntakeCostMicroUsd(
   const uncachedTokens = promptTokens - cachedTokens;
 
   return Math.ceil(
-    uncachedTokens * model.inputPer1M +
+    uncachedTokens * Math.max(model.inputPer1M, model.cacheWritePer1M) +
     cachedTokens * model.cachedInputPer1M +
     completionTokens * model.outputPer1M
   );

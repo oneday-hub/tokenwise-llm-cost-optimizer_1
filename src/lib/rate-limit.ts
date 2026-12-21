@@ -57,12 +57,14 @@ export function getClientIp(request: Request): string {
     process.env.VERCEL === "1" || process.env.TRUSTED_PROXY_HEADERS === "true";
 
   if (trustedProxy) {
+    // On Vercel, x-real-ip is the platform-provided single client address.
+    // Prefer it over x-forwarded-for, which can contain a client-supplied chain.
+    const realIp = request.headers.get("x-real-ip")?.trim();
+    if (realIp && isIP(realIp)) return realIp;
+
     const forwarded = request.headers.get("x-forwarded-for");
     const candidate = forwarded?.split(",")[0]?.trim();
     if (candidate && isIP(candidate)) return candidate;
-
-    const realIp = request.headers.get("x-real-ip")?.trim();
-    if (realIp && isIP(realIp)) return realIp;
     return "unknown";
   }
 

@@ -35,8 +35,7 @@ describe("model-specific intake budget pricing", () => {
     expect(resolveIntakeModelPricing("made-up-model")).toBeNull();
     expect(resolveIntakeModelPricing("gpt-4o-mini")).toBeNull();
     expect(resolveIntakeModelPricing("gpt-5.4-mini")).toBeNull();
-    expect(resolveIntakeModelPricing("gpt-5.4-mini-2026-03-17")?.modelId)
-      .toBe("gpt-5.4-mini-2026-03-17");
+    expect(resolveIntakeModelPricing("gpt-5.4-mini-2026-03-17")).toBeNull();
   });
 
   it("reserves for the full UTF-8 prompt, response schema, output cap, and safety margin", () => {
@@ -64,8 +63,9 @@ describe("model-specific intake budget pricing", () => {
       completion_tokens: 500,
       prompt_tokens_details: { cached_tokens: 400 },
     });
-    // 600 * $0.10 + 400 * $0.01 + 500 * $0.50, all expressed in micro-USD.
-    expect(actual).toBe(314);
+    // Uncached input is charged at the higher 30-minute cache-write rate:
+    // 600 * $0.125 + 400 * $0.01 + 500 * $0.50 = 329 micro-USD.
+    expect(actual).toBe(329);
   });
 
   it("returns unknown rather than zero when token usage is missing", () => {

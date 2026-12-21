@@ -191,7 +191,10 @@ describe("trusted client IP extraction", () => {
   it("trusts Vercel's overwritten client IP header", () => {
     vi.stubEnv("VERCEL", "1");
     const request = new Request("https://tokenwise.example/api/intake", {
-      headers: { "x-forwarded-for": "203.0.113.25, 10.0.0.1" },
+      headers: {
+        "x-real-ip": "203.0.113.25",
+        "x-forwarded-for": "198.51.100.99, 10.0.0.1",
+      },
     });
     expect(getClientIp(request)).toBe("203.0.113.25");
   });
