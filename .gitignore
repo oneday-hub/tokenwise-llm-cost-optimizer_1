@@ -26,3 +26,6 @@ next-env.d.ts
 
 # Local demo report fallback store
 .tokenwise-data/
+
+.vercel
+.env*

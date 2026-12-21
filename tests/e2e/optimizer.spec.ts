@@ -25,7 +25,7 @@ test.describe("TokenWise core user journeys", () => {
     await trigger.click();
     await dialog.getByRole("link", { name: "Calculator" }).click();
     await expect(dialog).toBeHidden();
-    await expect(page).toHaveURL(/\\/#optimizer$/);
+    await expect(page).toHaveURL(/\/#optimizer$/);
   });
 
   test("starts empty and direct results navigation shows no sample report", async ({ page }) => {
@@ -142,8 +142,8 @@ test.describe("TokenWise core user journeys", () => {
     await expect(page.getByText(/Your stack is already efficient/i)).toBeVisible();
     await expect(page.getByText("Register interest in future price updates")).toBeVisible();
     await expect(
-      page.getByText(/Automated price monitoring and notifications are not active yet/i)
-    ).toBeVisible();
+  page.getByText(/Automated price monitoring and notifications are not active yet/i).first()
+).toBeVisible();
     await expect(page.getByRole("button", { name: "Register interest" })).toBeVisible();
     await expect(page.getByText(/Alert me on price drops|Price alerts enabled/i)).toHaveCount(0);
   });

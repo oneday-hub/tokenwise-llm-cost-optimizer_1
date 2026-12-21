@@ -28,16 +28,17 @@
     "@upstash/redis": "^1.35.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "decimal.js": "^10.6.0",
     "lucide-react": "^0.511.0",
     "next": "^15.3.3",
-    "openai": "^4.104.0",
+    "openai": "^6.49.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-hook-form": "^7.56.4",
     "recharts": "^2.15.3",
     "resend": "^4.5.2",
     "tailwind-merge": "^3.3.0",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
@@ -50,6 +51,9 @@
     "eslint-config-next": "^15.3.3",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
-    "vitest": "^3.1.4"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "postcss": "8.5.35"
   }
 }
