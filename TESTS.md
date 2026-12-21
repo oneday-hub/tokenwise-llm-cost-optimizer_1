@@ -46,5 +46,5 @@ npm run test:e2e
 ### 3. End-to-End Journeys — `tests/e2e/optimizer.spec.ts` (3 tests)
 
 1. **Full happy path:** Load preset → edit request count → reload page & verify `localStorage` persistence → inspect `/results` charts & Top 3 table → toggle Meterline -20% → submit post-results email → open public `/report/[id]` → assert email and company name are **absent** (PII stripped).
-2. **Honest lean-stack path:** Load *Already-efficient stack* preset → navigate to `/results` → confirm *"Your stack is already efficient"* and *"Tell me when prices drop"* CTA appear.
+2. **Honest lean-stack path:** Load *Already-efficient stack* preset → navigate to `/results` → confirm *"Your stack is already efficient"* and the *"Register interest"* CTA appears with an explicit note that automated price monitoring is not active yet.
 3. **Graceful AI fallback path:** Submit plain-English intake text → assert either clear fallback alert (when no API key is configured) or review banner renders without crashing.
