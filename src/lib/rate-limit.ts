@@ -15,8 +15,8 @@ let redisFactoryForTests: RedisFactory | null = null;
  * replace the configured Redis client at runtime.
  */
 export function setRedisFactoryForTests(factory: RedisFactory | null): void {
-  if (process.env.NODE_ENV !== "test") {
-    throw new Error("Redis test injection is only available in NODE_ENV=test.");
+  if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true") {
+    throw new Error("Redis test injection is only available from the Vitest runner.");
   }
   redisFactoryForTests = factory;
 }

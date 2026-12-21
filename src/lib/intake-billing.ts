@@ -10,6 +10,7 @@ export interface IntakeModelPricing {
   outputPer1M: number;
   pricingUrl: string;
   checkedDate: string;
+  reasoningEffort: "none" | "low";
 }
 
 /**
@@ -19,6 +20,7 @@ export interface IntakeModelPricing {
 export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> = {
   "gpt-6-luna": {
     modelId: "gpt-6-luna",
+    reasoningEffort: "none",
     inputPer1M: 0.10,
     cachedInputPer1M: 0.01,
     outputPer1M: 0.50,
@@ -27,6 +29,7 @@ export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> 
   },
   "gpt-6.1-terra": {
     modelId: "gpt-6.1-terra",
+    reasoningEffort: "none",
     inputPer1M: 1.00,
     cachedInputPer1M: 0.05,
     outputPer1M: 5.00,
@@ -35,6 +38,7 @@ export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> 
   },
   "gpt-6.2-sol": {
     modelId: "gpt-6.2-sol",
+    reasoningEffort: "low",
     inputPer1M: 2.00,
     cachedInputPer1M: 0.10,
     outputPer1M: 10.00,
@@ -43,14 +47,16 @@ export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> 
   },
   "gpt-6.3-astra": {
     modelId: "gpt-6.3-astra",
+    reasoningEffort: "low",
     inputPer1M: 8.00,
     cachedInputPer1M: 0.40,
     outputPer1M: 40.00,
     pricingUrl: "https://developers.openai.com/api/docs/pricing",
     checkedDate: "2026-12-21",
   },
-  "gpt-5.4-mini": {
-    modelId: "gpt-5.4-mini",
+  "gpt-5.4-mini-2026-03-17": {
+    modelId: "gpt-5.4-mini-2026-03-17",
+    reasoningEffort: "none",
     inputPer1M: 0.75,
     cachedInputPer1M: 0.075,
     outputPer1M: 4.50,

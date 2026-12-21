@@ -72,6 +72,18 @@ describe("POST /api/intake budget gate", () => {
     expect(mocks.openAiCreate).not.toHaveBeenCalled();
   });
 
+  it("rejects an unpriced model override before rate limiting or calling OpenAI", async () => {
+    vi.stubEnv("OPENAI_INTAKE_MODEL", "gpt-4o-mini");
+
+    const response = await POST(request());
+    const payload = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(payload.code).toBe("UNPRICED_INTAKE_MODEL");
+    expect(mocks.rateLimit).not.toHaveBeenCalled();
+    expect(mocks.openAiCreate).not.toHaveBeenCalled();
+  });
+
   it("fails closed before OpenAI when production Redis is unavailable", async () => {
     setRedisFactoryForTests(() => null);
     vi.stubEnv("NODE_ENV", "production");

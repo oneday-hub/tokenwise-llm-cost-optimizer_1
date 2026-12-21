@@ -34,6 +34,9 @@ describe("model-specific intake budget pricing", () => {
   it("rejects a model override without a verified budget price", () => {
     expect(resolveIntakeModelPricing("made-up-model")).toBeNull();
     expect(resolveIntakeModelPricing("gpt-4o-mini")).toBeNull();
+    expect(resolveIntakeModelPricing("gpt-5.4-mini")).toBeNull();
+    expect(resolveIntakeModelPricing("gpt-5.4-mini-2026-03-17")?.modelId)
+      .toBe("gpt-5.4-mini-2026-03-17");
   });
 
   it("reserves for the full UTF-8 prompt, response schema, output cap, and safety margin", () => {

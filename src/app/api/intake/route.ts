@@ -158,7 +158,9 @@ export async function POST(request: Request) {
   try {
     const completion = await client.chat.completions.create({
       model: modelPricing.modelId,
-      temperature: 0,
+      // GPT-6 Luna uses non-reasoning Chat Completions for this deterministic parser.
+      // Higher-priced GPT-6 models require at least low reasoning effort.
+      reasoning_effort: modelPricing.reasoningEffort,
       max_completion_tokens: INTAKE_MAX_COMPLETION_TOKENS,
       response_format: INTAKE_RESPONSE_FORMAT,
       messages: [
