@@ -11,7 +11,7 @@ export interface IntakeModelPricing {
   outputPer1M: number;
   pricingUrl: string;
   checkedDate: string;
-  reasoningEffort: "none" | "low";
+  reasoningEffort: "low" | undefined;
 }
 
 /**
@@ -21,7 +21,7 @@ export interface IntakeModelPricing {
 export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelPricing>> = {
   "gpt-6-luna": {
     modelId: "gpt-6-luna",
-    reasoningEffort: "none",
+    reasoningEffort: undefined,
     inputPer1M: 0.10,
     cachedInputPer1M: 0.01,
     cacheWritePer1M: 0.125,

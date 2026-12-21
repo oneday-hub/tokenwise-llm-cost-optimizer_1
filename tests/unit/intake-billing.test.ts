@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MODEL_CATALOG } from "@/lib/pricing";
 import {
+  INTAKE_MODEL_PRICING,
   calculateActualIntakeCostMicroUsd,
   DEFAULT_OPENAI_INTAKE_MODEL,
   estimateMaximumIntakeCostMicroUsd,
