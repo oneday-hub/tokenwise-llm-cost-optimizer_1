@@ -37,6 +37,15 @@ export async function POST(request: Request) {
 
   const ip = getClientIp(request);
   const rateLimit = await enforceRateLimit("lead", ip, LEAD_RATE_LIMIT_MAX, LEAD_RATE_LIMIT_WINDOW_SEC);
+  if (rateLimit.backend === "unavailable") {
+    return NextResponse.json(
+      {
+        ok: false,
+        message: "Report saving is temporarily unavailable because distributed abuse protection cannot be reached. Please try again later.",
+      },
+      { status: 503 }
+    );
+  }
   if (!rateLimit.allowed) {
     return NextResponse.json(
       {

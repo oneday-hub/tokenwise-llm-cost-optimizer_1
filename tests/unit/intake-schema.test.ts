@@ -155,7 +155,8 @@ describe("Abuse protection guards (memory fallback)", () => {
   });
 
   it("enforces hard daily USD LLM spend cap before calling OpenAI", async () => {
-    const result = await reserveDailyLlmBudget(1000); // > $5/day default cap
+    const result = await reserveDailyLlmBudget(5_000_001); // micro-USD, just above the $5 cap
+    expect(result.status).toBe("cap-reached");
     expect(result.allowed).toBe(false);
     expect(result.capUsd).toBe(5);
   });
