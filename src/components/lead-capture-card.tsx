@@ -27,6 +27,7 @@ import {
 import { leadCaptureSchema } from "@/lib/schemas";
 import { LeadSubmissionResponse, OptimizationReport, WorkloadLineInput } from "@/types/optimizer";
 import { formatCurrency } from "@/lib/utils";
+import { getMeterlineBookingUrl } from "@/lib/booking-url";
 import { z } from "zod";
 
 type LeadFormValues = z.input<typeof leadCaptureSchema>;
@@ -41,6 +42,7 @@ export function LeadCaptureCard({ lines, report, mode }: LeadCaptureCardProps) {
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [result, setResult] = React.useState<LeadSubmissionResponse | null>(null);
+  const bookingUrl = getMeterlineBookingUrl();
 
   const intent: "save_report" | "meterline_call" | "price_alerts" =
     mode === "high" ? "meterline_call" : mode === "minimal" ? "price_alerts" : "save_report";
@@ -131,12 +133,12 @@ export function LeadCaptureCard({ lines, report, mode }: LeadCaptureCardProps) {
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </Button>
-              {mode === "high" && (
+              {mode === "high" && bookingUrl && (
                 <Button asChild variant="outline" size="sm" className="bg-white">
                   <a
-                    href={process.env.NEXT_PUBLIC_METERLINE_BOOKING_URL || "https://cal.com/meterline/cost-review"}
+                    href={bookingUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                   >
                     Book call
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
