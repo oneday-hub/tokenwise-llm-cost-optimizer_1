@@ -140,6 +140,15 @@ describe("Quality-constrained model selection", () => {
     expect(result.routingEasyShare).toBe(0);
   });
 
+  it("keeps historical task-quality placement separate from deprecated availability", () => {
+    const legacy = getModelById("gpt-4o")!;
+    expect(legacy.availability).toBe("deprecated");
+    expect(legacy.qualityEvidence.classification.status).toBe("heuristic");
+    expect(
+      selectCheapestEligibleModel("classification", 2, 20_000, 1_500, 300, [legacy])
+    ).toBeNull();
+  });
+
   it("exposes benchmark-informed coding evidence without treating it as an equivalence claim", () => {
     const astra = getModelById("gpt-6.3-astra")!;
     expect(astra.qualityEvidence.code.status).toBe("benchmark-informed");

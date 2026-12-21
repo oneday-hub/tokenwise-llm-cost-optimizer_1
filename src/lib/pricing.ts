@@ -1241,8 +1241,10 @@ function buildQualityEvidence(modelId: string, unverified: boolean): Record<Task
 export const MODEL_CATALOG: ModelSpec[] = MODEL_CATALOG_SEED.map((model) => {
   const providerDefaults = PROVIDER_PRICING_DEFAULTS[model.provider];
   const modelOverrides = MODEL_PRICING_OVERRIDES[model.id] ?? {};
+  // Deprecation controls availability, not historical task-quality evidence.
+  // Only an explicit review-required status means the catalogue has not assessed quality.
   const qualityPlacementUnverified =
-    modelOverrides.availability === "deprecated" || modelOverrides.recommendationStatus === "review-required";
+    modelOverrides.recommendationStatus === "review-required";
   const candidate = {
     ...model,
     ...providerDefaults,
